@@ -1,0 +1,7 @@
+# build output (use build-mod.ps1 / GitHub Releases)
+dist/
+
+# local logs and OS metadata
+*.log
+Thumbs.db
+.DS_Store

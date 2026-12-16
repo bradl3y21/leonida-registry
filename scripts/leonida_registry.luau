@@ -1,0 +1,4236 @@
+-- Leonida Registry for GTA VI 1.0.2.1 (VISE Luau)
+-- Phone-first aircraft and boat ownership: Wing It + Berth Control.
+--
+-- Open the in-game phone. Two home-screen apps are added:
+--   Wing It       - aircraft registry, hangars, airport access ("Just file it and fly.")
+--   Berth Control - boat registry, marina berths ("No slip-ups.")
+--
+-- Ownership is stored inside the current story save via vise.gameui.save_get/save_set.
+-- Buying a hangar unlocks that airport as an aircraft home base and suppresses
+-- airport trespass police response while you are inside its perimeter.
+-- No F-key menu is used; navigation is the normal phone UI (arrow keys/D-pad,
+-- Enter/A, Backspace/B).
+
+local GameUI = nil
+do
+    local ok_gui, gui = pcall(require, "game_ui")
+    if ok_gui and type(gui) == "table" then
+        GameUI = gui
+    end
+end
+
+local SAVE_NAME = "Leonida Registry"
+local SAVE_TAG = "LR1"
+local SLOTS_PER_PROPERTY = 4
+local MAX_VEHICLES = 64
+-- Concurrency: keep retrieved/active aircraft and boats from piling up. Stored vehicles
+-- can be many (4 per venue), but only 2 may be spawned per app and 1 per venue at a time.
+local MAX_ACTIVE_PER_APP = 2
+local MAX_ACTIVE_PER_VENUE = 1
+
+-- VISE 1.0.2.1 verified currency pathset hashes.
+local WALLET = 0x96F2DE61 -- PATHSET_PLAYER_CURRENCY
+local BANK = 0x545AA73A -- PATHSET_PLAYER_CURRENCY_BANK
+
+-- TESTING PRICES: the live test save has about $112k, so list prices and fees are
+-- scaled down to make every hangar/berth/aircraft/boat flow easy to exercise.
+-- Set TEST_PRICE_SCALE = 1.0 (and TEST_PRICE_MIN = 0, TEST_FEE_MIN = 0) to restore
+-- the full list prices; the original numbers stay in the tables below and are
+-- kept as entry.list_price / venue.list_price.
+local TEST_PRICE_SCALE = 0.02
+local TEST_PRICE_STEP = 50
+local TEST_PRICE_MIN = 250
+local TEST_VENUE_MIN = 1000
+local TEST_FEE_MIN = 100
+
+local function test_price(value, min_price)
+    local scaled = math.floor((tonumber(value) or 0) * TEST_PRICE_SCALE / TEST_PRICE_STEP + 0.5) * TEST_PRICE_STEP
+    return math.max(min_price or TEST_PRICE_MIN, scaled)
+end
+
+local function fit(text, max_len)
+    local s = tostring(text or "")
+    if #s <= max_len then
+        return s
+    end
+    return string.sub(s, 1, math.max(1, max_len - 2)) .. ".."
+end
+
+local function sanitize_label(text)
+    local s = string.gsub(tostring(text or ""), "[^%w%s%-_().]", "")
+    s = string.match(s, "^%s*(.-)%s*$") or ""
+    if s == "" then
+        s = "Unlisted"
+    end
+    return fit(s, 28)
+end
+
+local function format_money(value)
+    local n = math.max(0, math.floor(tonumber(value) or 0))
+    local s = tostring(n)
+    local formatted = s
+    local out = string.gsub(s, "^(-?)(%d+)$", function(sign, digits)
+        local rev = string.reverse(digits)
+        local parts = {}
+        for i = 1, #rev, 3 do
+            table.insert(parts, string.sub(rev, i, i + 2))
+        end
+        local joined = table.concat(parts, ",")
+        return sign .. string.reverse(joined)
+    end)
+    if type(out) == "string" then
+        formatted = out
+    end
+    return "$" .. formatted
+end
+
+local function price_short(value)
+    local n = math.max(0, math.floor(tonumber(value) or 0))
+    if n >= 1000000 then
+        return string.format("$%.2fM", n / 1000000)
+    elseif n >= 10000 then
+        return string.format("$%dk", math.floor(n / 1000 + 0.5))
+    elseif n >= 1000 then
+        return string.format("$%.1fk", n / 1000)
+    end
+    return "$" .. tostring(n)
+end
+
+local function split_text(text, sep)
+    local out = {}
+    local start = 1
+    while true do
+        local i = string.find(text, sep, start, true)
+        if i == nil then
+            local part = string.sub(text, start)
+            if #part > 0 then
+                table.insert(out, part)
+            end
+            break
+        end
+        local part = string.sub(text, start, i - 1)
+        if #part > 0 then
+            table.insert(out, part)
+        end
+        start = i + #sep
+    end
+    return out
+end
+
+-- ---------------------------------------------------------------------------
+-- Venues (coordinates from VISE's 1.0.2.1 Leonida POI catalog)
+-- ---------------------------------------------------------------------------
+
+local AIRPORTS = {
+    {
+        id = "wild_hog",
+        name = "Wild Hog Airfield",
+        short = "Wild Hog",
+        price = 180000,
+        x = -7241.5, y = 3421.1, z = 7.5, heading = 0.0, radius = 240.0, access_radius = 700.0,
+    },
+    {
+        id = "seaplane_base",
+        name = "J. F. Seaplane Base",
+        short = "J.F. Seaplane",
+        price = 220000,
+        x = -1514.5, y = 4477.4, z = 22.0, heading = 0.0, radius = 220.0, access_radius = 600.0,
+    },
+    {
+        id = "hj_edwards",
+        name = "H J Edwards Airport",
+        short = "H J Edwards",
+        price = 300000,
+        x = -5918.5, y = -2384.3, z = 2.7, heading = 0.0, radius = 280.0, access_radius = 800.0,
+    },
+    {
+        id = "hangar_vice",
+        name = "Hangar Services Vice",
+        short = "Hangar Services",
+        price = 400000,
+        x = -1929.0, y = -348.5, z = 3.4, heading = 0.0, radius = 190.0, access_radius = 1000.0,
+    },
+    {
+        id = "vcia",
+        name = "Vice City International (VCIA)",
+        short = "VCIA",
+        price = 650000,
+        -- Owned hangar = Autograph Aviation Hangar 2, the large green-door hangar on the
+        -- west ramp (door leaves face the southwest apron; yellow helipad ring out front).
+        x = -2493.35, y = -106.85, z = 4.5, heading = 2.866, radius = 120.0, access_radius = 1800.0,
+        door_radius = 65.0,
+        -- VCIA perimeter boom gates (the 5.15 m boom-arm world-door leaves model 0x42F0ADC2C85035DA,
+        -- plus the north-hangar variant 0x3807750FB8B315AD; NOT the fence/pedestrian gates).
+        -- They auto-open when the owner approaches.
+        gates = {
+            {
+                name = "Hangar / Customs",
+                x = -2394.0, y = -125.0,
+                ids = { "0xE6E2F0A81B8EC6B7", "0x47A65C1A0FEEA420" }, -- vise-validate: ignore (world gate door ids)
+            },
+            {
+                name = "North Hangar",
+                x = -2776.0, y = -103.0,
+                ids = { "0xC8A1D5EBE4D002AA", "0x4CE563EC72C8E4A4", "0xE89FD4358035BE1B" }, -- vise-validate: ignore (world gate door ids)
+            },
+            {
+                name = "West",
+                x = -3623.0, y = -104.0,
+                ids = { "0x954CAB2CB74F5221", "0xFB08571AAB491484", "0x51B5AA7B50A1F700" }, -- vise-validate: ignore (world gate door ids)
+            },
+            {
+                name = "Southwest",
+                x = -3295.0, y = -1033.0,
+                ids = { "0x248D52BA7D426F7F", "0x4EF638854082B003", "0xB40B577CB24BFCE2" }, -- vise-validate: ignore (world gate door ids)
+            },
+            {
+                name = "South",
+                x = -2665.0, y = -1351.0,
+                ids = { "0x54616AA8337D4F33", "0x07D4540875AD1B3C", "0x0DD444811B7E7FBD" }, -- vise-validate: ignore (world gate door ids)
+            },
+            {
+                name = "East",
+                x = -1898.0, y = -1554.0,
+                ids = { "0x70A0FC1E4C9A10B0", "0x1D1AC251D89ADF59", "0x7BD67B68C5F664F9", "0x86E42540870D276A" }, -- vise-validate: ignore (world gate door ids)
+            },
+        },
+        helipad = true,
+        building_blip = true,
+        building_name = "Autograph Aviation Hangar 2",
+        -- Stable 1.0.2.1 world-door ids for Hangar 2's two leaves. Using these avoids the
+        -- expensive full door-registry walk (which stalls a frame for over a second in Luau)
+        -- every time the player is near the hangar.
+        known_doors = {
+            {
+                id = "0xF6DA479C8B82E752", -- vise-validate: ignore (world door id, not a native)
+                model = "prop_am_door_hangar_04a_l",
+                x = -2512.6,
+                y = -101.4,
+                z = 3.3,
+                locked = true,
+            },
+            {
+                id = "0x22E263DD3051D112", -- vise-validate: ignore (world door id, not a native)
+                model = "prop_am_door_hangar_04a_r",
+                x = -2474.1,
+                y = -112.3,
+                z = 3.3,
+                locked = true,
+            },
+        },
+    },
+}
+
+local MARINAS = {
+    {
+        id = "brians",
+        name = "Brian's Marina",
+        short = "Brian's",
+        price = 120000,
+        x = -2519.2, y = -5888.1, z = 3.7, heading = 0.0, radius = 200.0,
+    },
+    {
+        id = "brooks",
+        name = "Brooks Boatworks",
+        short = "Brooks",
+        price = 180000,
+        x = -6561.4, y = 4276.1, z = 3.6, heading = 0.0, radius = 200.0,
+    },
+    {
+        id = "cpt_omalley",
+        name = "Cpt. O'Malley Marina",
+        short = "Cpt. O'Malley",
+        price = 220000,
+        x = -2390.4, y = 3957.0, z = 23.5, heading = 0.0, radius = 220.0,
+    },
+    {
+        id = "overkeel",
+        name = "Overkeel Boatyard",
+        short = "Overkeel",
+        price = 220000,
+        x = -1166.2, y = 7614.0, z = 4.0, heading = 0.0, radius = 200.0,
+    },
+    {
+        id = "royal_bay",
+        name = "Royal Bay Marina",
+        short = "Royal Bay",
+        price = 260000,
+        x = -4582.9, y = -3290.2, z = 2.7, heading = 0.0, radius = 220.0,
+    },
+    {
+        id = "marina_building",
+        name = "Marina Building",
+        short = "Marina Building",
+        price = 280000,
+        x = -4946.1, y = -3182.2, z = 3.7, heading = 0.0, radius = 220.0,
+    },
+    {
+        id = "harrison",
+        name = "Harrison Harbor",
+        short = "Harrison Harbor",
+        price = 320000,
+        x = 1322.3, y = 301.0, z = 3.9, heading = 0.0, radius = 240.0,
+    },
+    {
+        id = "vc_boat_storage",
+        name = "V. C. Boat Storage",
+        short = "V.C. Boat Storage",
+        price = 350000,
+        x = -1359.4, y = -193.9, z = 4.6, heading = 0.0, radius = 200.0,
+    },
+}
+
+local VENUES = { aero = AIRPORTS, marine = MARINAS }
+
+-- Apply the testing price scale to venues (full prices stay in venue.list_price).
+for _, list in ipairs({ AIRPORTS, MARINAS }) do
+    for _, venue in ipairs(list) do
+        venue.list_price = venue.price
+        venue.price = test_price(venue.price, TEST_VENUE_MIN)
+    end
+end
+
+local function venue_by_id(app, id)
+    for _, venue in ipairs(VENUES[app]) do
+        if venue.id == id then
+            return venue
+        end
+    end
+    return nil
+end
+
+-- ---------------------------------------------------------------------------
+-- Verified 1.0.2.1 vehicle catalog (VISE showcase vehicle catalog hashes)
+-- ---------------------------------------------------------------------------
+
+local CATALOG = {
+    -- Boats & watercraft (30)
+    { id = "kayak", label = "Crest Kayak", kind = "boat", hash = "0x590417B30B283C70", price = 3500 }, -- vise-validate: model-hash
+    { id = "inflatableflamingo", label = "Inflatable Flamingo", kind = "boat", hash = "0x3B2B126772B99471", price = 4500 }, -- vise-validate: model-hash
+    { id = "inflatabletowring", label = "Inflatable Towring", kind = "boat", hash = "0xB65A13C589DAA389", price = 5000 }, -- vise-validate: model-hash
+    { id = "seashark", label = "Hydroblast", kind = "boat", hash = "0x22E9AE3CD4DC5EFF", price = 12000 }, -- vise-validate: model-hash
+    { id = "azure", label = "Seashark Azure", kind = "boat", hash = "0x56A1339AB42CC155", price = 14000 }, -- vise-validate: model-hash
+    { id = "sedna", label = "Seashark Sedna", kind = "boat", hash = "0x5C11A6E01395A464", price = 16000 }, -- vise-validate: model-hash
+    { id = "airgator", label = "Airgator Airboat 09", kind = "boat", hash = "0x10880FEC5B245C35", price = 28000 }, -- vise-validate: model-hash
+    { id = "dinghy", label = "Dingus Como", kind = "boat", hash = "0xCA0D7CD291657C2A", price = 32000 }, -- vise-validate: model-hash
+    { id = "nepa", label = "Dingus Nepa", kind = "boat", hash = "0x32C29D59D28ACF7A", price = 38000 }, -- vise-validate: model-hash
+    { id = "shasa", label = "Calder Shasa", kind = "boat", hash = "0x59428F74A4FF74E6", price = 42000 }, -- vise-validate: model-hash
+    { id = "skivvy", label = "Lure Predator L20S", kind = "boat", hash = "0xAF87F68524660D3C", price = 48000 }, -- vise-validate: model-hash
+    { id = "rhode", label = "Rugger Rhode", kind = "boat", hash = "0x9B5FFA9D722EF2D7", price = 55000 }, -- vise-validate: model-hash
+    { id = "crake", label = "Decker Crake", kind = "boat", hash = "0x785D0AEFE4DFABBB", price = 68000 }, -- vise-validate: model-hash
+    { id = "torlan", label = "Calder Torlan", kind = "boat", hash = "0x132AA45AE110FEDB", price = 75000 }, -- vise-validate: model-hash
+    { id = "calder", label = "Calder CB69", kind = "boat", hash = "0x7929BE798B1D0469", price = 85000 }, -- vise-validate: model-hash
+    { id = "dibnah", label = "Calder Dibnah", kind = "boat", hash = "0x253F459366E7DC59", price = 95000 }, -- vise-validate: model-hash
+    { id = "flatdeck", label = "Hulls Flatdeck", kind = "boat", hash = "0xC5BD523449A93C6F", price = 110000 }, -- vise-validate: model-hash
+    { id = "fortune", label = "Rugger Fortune", kind = "boat", hash = "0x14B868D41CBF2B96", price = 125000 }, -- vise-validate: model-hash
+    { id = "hemming", label = "Rugger Hemming", kind = "boat", hash = "0x743D62FABE07D567", price = 140000 }, -- vise-validate: model-hash
+    { id = "jetmax", label = "Jetmax", kind = "boat", hash = "0x71C465A140565342", price = 165000 }, -- vise-validate: model-hash
+    { id = "seacab", label = "Hulls Seacab", kind = "boat", hash = "0x00408EADCA42BEF4", price = 180000 }, -- vise-validate: model-hash
+    { id = "lurepredator", label = "L35P", kind = "boat", hash = "0x4788466D317AC90C", price = 195000 }, -- vise-validate: model-hash
+    { id = "cretacean", label = "Rugger Cretacean", kind = "boat", hash = "0xEB823EA1DAEE0460", price = 220000 }, -- vise-validate: model-hash
+    { id = "squalo", label = "Shitzu Squalo", kind = "boat", hash = "0x1894B0C683E7E218", price = 250000 }, -- vise-validate: model-hash
+    { id = "pontoon", label = "Hulls Pontoon", kind = "boat", hash = "0x786497C08FD081F8", price = 290000 }, -- vise-validate: model-hash
+    { id = "yakuruna", label = "Calder Yakuruna", kind = "boat", hash = "0x13BE53D008CE965F", price = 340000 }, -- vise-validate: model-hash
+    { id = "bombora", label = "Bombora S23 CCS", kind = "boat", hash = "0xC82C4ABAAC7897A2", price = 390000 }, -- vise-validate: model-hash
+    { id = "speeder700gt", label = "Speeder 700 GT", kind = "boat", hash = "0xEED924E131E0F119", price = 450000 }, -- vise-validate: model-hash
+    { id = "marquis", label = "Calder Marquis", kind = "boat", hash = "0xBACEFD457E065833", price = 520000 }, -- vise-validate: model-hash
+    { id = "seaenchantress", label = "Sea Enchantress", kind = "boat", hash = "0x1D607A69053F1E1D", price = 650000 }, -- vise-validate: model-hash
+
+    -- Helicopters (8)
+    { id = "maverick", label = "Buckingham Maverick", kind = "heli", hash = "0x7261F9EAA39B720E", price = 450000 }, -- vise-validate: model-hash
+    { id = "seasparrow", label = "Nagasaki Sea Sparrow", kind = "heli", hash = "0xA71A14DE62ABC578", price = 550000 }, -- vise-validate: model-hash
+    { id = "buzzard", label = "Bottcher Buzzard", kind = "heli", hash = "0x964E35F77D2E6F77", price = 650000 }, -- vise-validate: model-hash
+    { id = "annihilator", label = "Annihilator", kind = "heli", hash = "0x1D2791CEE56C976B", price = 750000 }, -- vise-validate: model-hash
+    { id = "swift", label = "Buckingham Swift", kind = "heli", hash = "0x82DB2B6C2C21A79A", price = 800000 }, -- vise-validate: model-hash
+    { id = "supervolito", label = "SuperVolito", kind = "heli", hash = "0x1B71D2901009EB57", price = 900000 }, -- vise-validate: model-hash
+    { id = "volatus", label = "Buckingham Volatus", kind = "heli", hash = "0xD1AC77F0E14DBC67", price = 950000 }, -- vise-validate: model-hash
+    { id = "cargobob", label = "Hauners Cargobob", kind = "heli", hash = "0x27169B29EB40B641", price = 1100000 }, -- vise-validate: model-hash
+
+    -- Planes (10 + P-996 LAZER)
+    { id = "dodo", label = "Mammoth Dodo", kind = "plane", hash = "0xAFBE251620DAF34D", price = 240000 }, -- vise-validate: model-hash
+    { id = "mallard", label = "Lapwing Mallard", kind = "plane", hash = "0xF9C61F0E90752BED", price = 300000 }, -- vise-validate: model-hash
+    { id = "duster", label = "Bottcher Duster", kind = "plane", hash = "0xA44599A225B944EE", price = 320000 }, -- vise-validate: model-hash
+    { id = "mammatus", label = "Lapwing Mammatus", kind = "plane", hash = "0x67A1CBFE0ADDFD54", price = 380000 }, -- vise-validate: model-hash
+    { id = "duster2", label = "Lapwing 300-H", kind = "plane", hash = "0x01707A893E970344", price = 420000 }, -- vise-validate: model-hash
+    { id = "nimbus", label = "Lapwing Nimbus", kind = "plane", hash = "0xE083106878133705", price = 850000 }, -- vise-validate: model-hash
+    { id = "shamal", label = "Buckingham Shamal", kind = "plane", hash = "0xA12D0ADFB58E0BC1", price = 950000 }, -- vise-validate: model-hash
+    { id = "216cstreamer", label = "Streamer 216-C", kind = "plane", hash = "0xA10BB1F7EDA7D841", price = 1200000 }, -- vise-validate: model-hash
+    { id = "jet", label = "Bottcher 020", kind = "plane", hash = "0x719E595BD68E4625", price = 1500000 }, -- vise-validate: model-hash
+    { id = "jet2", label = "Bottcher 015A", kind = "plane", hash = "0xC4B9356855245200", price = 1700000 }, -- vise-validate: model-hash
+    { id = "lazer", label = "Hauners P-996 LAZER", kind = "plane", hash = "0x6C0088BE0B1440A1", price = 1800000 }, -- vise-validate: model-hash
+}
+
+local CATALOG_BY_ID = {}
+
+local function app_of_kind(kind)
+    if kind == "boat" then
+        return "marine"
+    end
+    return "aero"
+end
+
+local function registration_fee_for(entry)
+    local base = math.floor((entry.price or 0) * 0.05 / TEST_PRICE_STEP + 0.5) * TEST_PRICE_STEP
+    return math.max(TEST_FEE_MIN, base)
+end
+
+for _, entry in ipairs(CATALOG) do
+    entry.list_price = entry.price
+    entry.price = test_price(entry.price)
+    entry.app = app_of_kind(entry.kind)
+    entry.fee = registration_fee_for(entry)
+    CATALOG_BY_ID[entry.id] = entry
+end
+
+-- Vehicle and venue photos shipped with the mod (real GTA VI captures).
+-- These paths are served to the phone-kit page from scripts/phone_kit/leonida_registry/.
+local function vehicle_photo(catalog_id, kind, thumb)
+    local sub = if thumb then "thumbs/" else ""
+    local file = nil
+    if catalog_id ~= nil and catalog_id ~= "" then
+        file = tostring(catalog_id) .. ".jpg"
+    elseif kind == "boat" or kind == "heli" or kind == "plane" then
+        file = "generic_" .. kind .. ".jpg"
+    else
+        file = "generic_plane.jpg"
+    end
+    return "leonida_registry/photos/vehicles/" .. sub .. file
+end
+
+local function vehicle_thumb(catalog_id, kind)
+    return vehicle_photo(catalog_id, kind, true)
+end
+
+local function venue_photo(app, venue_id, thumb)
+    local fallback = if app == "marine" then "brians" else "vcia"
+    local sub = if thumb then "thumbs/" else ""
+    return "leonida_registry/photos/venues/" .. sub .. tostring(venue_id or fallback) .. ".jpg"
+end
+
+local function venue_thumb(app, venue_id)
+    return venue_photo(app, venue_id, true)
+end
+
+local function custom_registration_fee(kind)
+    if kind == "boat" then
+        return 150
+    elseif kind == "heli" then
+        return 300
+    end
+    return 500
+end
+
+local function kind_label(kind)
+    if kind == "boat" then
+        return "Boat"
+    elseif kind == "heli" then
+        return "Helicopter"
+    elseif kind == "plane" then
+        return "Aircraft"
+    end
+    return "Vehicle"
+end
+
+local function property_noun(app)
+    if app == "aero" then
+        return "Hangar"
+    end
+    return "Berth"
+end
+
+local function property_noun_plural(app)
+    if app == "aero" then
+        return "Hangars"
+    end
+    return "Marina berths"
+end
+
+local function vehicle_noun(app)
+    if app == "aero" then
+        return "aircraft"
+    end
+    return "boats"
+end
+
+local function register_hint(app)
+    if app == "aero" then
+        return "Sit in an aircraft to register."
+    end
+    return "Sit in a boat to register."
+end
+
+-- ---------------------------------------------------------------------------
+-- Ledger & persistence (per story save, with a storage fallback for offline runs)
+-- ---------------------------------------------------------------------------
+
+local ledger = {
+    props = { aero = {}, marine = {} },
+    vehicles = {},
+}
+
+-- Forward declarations shared by persistence and UI code.
+local apps = {}
+local views = {
+    aero = { screen = "main", nav = nil, home_index = 1, rows = {}, dirty = false },
+    marine = { screen = "main", nav = nil, home_index = 1, rows = {}, dirty = false },
+}
+local rebuild_rows
+local refresh_views_after_external_load
+local publish_view
+local serialize_view
+
+local save_generation = nil
+local save_mode = nil -- "save" | "storage" | nil
+local save_loaded = false
+local pending_save = false
+local save_flush_timer = 0.0
+local sync_timer = 0.0
+local load_revision = 0
+
+local function find_catalog_entry(id)
+    return CATALOG_BY_ID[id]
+end
+
+local function make_record(entry, home)
+    return {
+        id = entry.id,
+        catalog_id = entry.id,
+        kind = entry.kind,
+        hash = entry.hash,
+        label = entry.label,
+        price = entry.price,
+        home = home,
+    }
+end
+
+local function record_hash(rec)
+    return string.upper(tostring(rec.hash or ""))
+end
+
+local function remove_record(id)
+    for i, rec in ipairs(ledger.vehicles) do
+        if rec.id == id then
+            table.remove(ledger.vehicles, i)
+            return rec
+        end
+    end
+    return nil
+end
+
+local function encode_ledger()
+    local lines = { SAVE_TAG }
+    for _, venue in ipairs(AIRPORTS) do
+        if ledger.props.aero[venue.id] then
+            table.insert(lines, "H|" .. venue.id)
+        end
+    end
+    for _, venue in ipairs(MARINAS) do
+        if ledger.props.marine[venue.id] then
+            table.insert(lines, "B|" .. venue.id)
+        end
+    end
+    for _, rec in ipairs(ledger.vehicles) do
+        if rec.catalog_id ~= nil and find_catalog_entry(rec.catalog_id) ~= nil then
+            table.insert(lines, "C|" .. rec.catalog_id .. "|" .. rec.home)
+        else
+            table.insert(
+                lines,
+                "X|"
+                    .. rec.kind
+                    .. "|"
+                    .. record_hash(rec)
+                    .. "|"
+                    .. sanitize_label(rec.label)
+                    .. "|"
+                    .. rec.home
+            )
+        end
+    end
+    return table.concat(lines, "\n")
+end
+
+local function decode_ledger(payload)
+    local fresh = {
+        props = { aero = {}, marine = {} },
+        vehicles = {},
+    }
+    if type(payload) ~= "string" or payload == "" then
+        return fresh
+    end
+    local lines = {}
+    for line in string.gmatch(payload, "[^\r\n]+") do
+        table.insert(lines, line)
+    end
+    if #lines == 0 or lines[1] ~= SAVE_TAG then
+        return fresh
+    end
+    local seen_ids = {}
+    for i = 2, #lines do
+        local f = split_text(lines[i], "|")
+        local tag = f[1]
+        if tag == "H" and f[2] ~= nil and venue_by_id("aero", f[2]) ~= nil then
+            fresh.props.aero[f[2]] = true
+        elseif tag == "B" and f[2] ~= nil and venue_by_id("marine", f[2]) ~= nil then
+            fresh.props.marine[f[2]] = true
+        elseif tag == "C" and f[2] ~= nil and f[3] ~= nil then
+            local entry = find_catalog_entry(f[2])
+            if entry ~= nil and venue_by_id(entry.app, f[3]) ~= nil and not seen_ids[entry.id] then
+                if #fresh.vehicles < MAX_VEHICLES then
+                    seen_ids[entry.id] = true
+                    table.insert(fresh.vehicles, make_record(entry, f[3]))
+                end
+            end
+        elseif tag == "X" and f[2] ~= nil and f[3] ~= nil and f[4] ~= nil and f[5] ~= nil then
+            local kind = f[2]
+            local hash = string.upper(f[3])
+            if
+                (kind == "boat" or kind == "plane" or kind == "heli")
+                and string.match(hash, "^0X%x+$") ~= nil
+                and #hash <= 18
+            then
+                local app = app_of_kind(kind)
+                if venue_by_id(app, f[5]) ~= nil then
+                    local id = "x:" .. string.lower(hash)
+                    if not seen_ids[id] and #fresh.vehicles < MAX_VEHICLES then
+                        seen_ids[id] = true
+                        table.insert(fresh.vehicles, {
+                            id = id,
+                            catalog_id = nil,
+                            kind = kind,
+                            hash = hash,
+                            label = sanitize_label(f[4]),
+                            price = 0,
+                            home = f[5],
+                        })
+                    end
+                end
+            end
+        end
+    end
+    return fresh
+end
+
+local function mark_dirty()
+    pending_save = true
+    save_flush_timer = 0.0
+end
+
+local function load_ledger_from_payload(payload)
+    ledger = decode_ledger(payload)
+    save_loaded = true
+    load_revision += 1
+    pending_save = false
+    -- Reset navigation after a story save load so stale vehicle references never linger.
+    if views ~= nil then
+        views.aero.screen = "main"
+        views.aero.nav = nil
+        views.aero.home_index = 1
+        views.marine.screen = "main"
+        views.marine.nav = nil
+        views.marine.home_index = 1
+        views.aero.dirty = true
+        views.marine.dirty = true
+    end
+end
+
+local function use_storage_fallback()
+    save_mode = "storage"
+    local ok, payload = pcall(vise.storage.get, "ledger")
+    if ok and type(payload) == "string" then
+        load_ledger_from_payload(payload)
+    else
+        save_loaded = true
+        pending_save = false
+    end
+end
+
+local function sync_save_state()
+    if save_mode == nil then
+        if type(vise.gameui) == "table" and type(vise.gameui.save_get) == "function" then
+            local ok, gen, payload, err = pcall(vise.gameui.save_get, SAVE_NAME)
+            if ok and type(gen) == "number" then
+                if err == "not_read" then
+                    use_storage_fallback()
+                    return
+                end
+                save_mode = "save"
+                save_generation = gen
+                load_ledger_from_payload(if type(payload) == "string" then payload else "")
+                vise.log("leonida_registry: loaded story-save ledger")
+                return
+            elseif ok and gen == false then
+                use_storage_fallback()
+                return
+            end
+        else
+            use_storage_fallback()
+            return
+        end
+        return
+    end
+
+    if save_mode == "save" and type(vise.gameui) == "table" and type(vise.gameui.save_get) == "function" then
+        local ok, gen, payload = pcall(vise.gameui.save_get, SAVE_NAME)
+        if ok and type(gen) == "number" and gen ~= save_generation then
+            save_generation = gen
+            load_ledger_from_payload(if type(payload) == "string" then payload else "")
+            refresh_views_after_external_load()
+        end
+    end
+end
+
+local function flush_pending_save(dt)
+    if not pending_save then
+        return
+    end
+    save_flush_timer -= dt
+    if save_flush_timer > 0.0 then
+        return
+    end
+    save_flush_timer = 0.25
+    local payload = encode_ledger()
+    if #payload > 3900 then
+        vise.log("leonida_registry: ledger exceeds save blob budget; keeping previous save")
+        pending_save = false
+        return
+    end
+    if save_mode == "save" and save_generation ~= nil and type(vise.gameui) == "table" then
+        local ok, saved = pcall(vise.gameui.save_set, SAVE_NAME, save_generation, payload)
+        if ok and saved == true then
+            pending_save = false
+        end
+    elseif save_mode == "storage" then
+        local ok, saved = pcall(vise.storage.set, "ledger", payload)
+        if ok and saved ~= false then
+            pending_save = false
+        end
+    end
+end
+
+-- ---------------------------------------------------------------------------
+-- Native helpers (called only from vise.on_tick / process_pending)
+-- ---------------------------------------------------------------------------
+
+local function read_balance(pathset)
+    local ok, value = pcall(vise.native.call, "VISE::_ADD_CASH", "u32,i64->i64", pathset, 0)
+    if ok and value ~= nil then
+        local n = tonumber(value)
+        if n ~= nil and n >= 0 then
+            return math.floor(n)
+        end
+    end
+    return nil
+end
+
+local function add_cash(pathset, delta)
+    local ok, value = pcall(vise.native.call, "VISE::_ADD_CASH", "u32,i64->i64", pathset, delta)
+    if ok and value ~= nil then
+        local n = tonumber(value)
+        if n ~= nil and n >= 0 then
+            return math.floor(n)
+        end
+    end
+    return nil
+end
+
+local function read_balances()
+    local bank = read_balance(BANK)
+    local wallet = read_balance(WALLET)
+    return bank, wallet
+end
+
+-- Returns true, nil or false, reason. Bank is used first, then wallet, then split.
+local function charge_money(amount)
+    local needed = math.floor(tonumber(amount) or 0)
+    if needed <= 0 then
+        return true, nil
+    end
+    local bank = read_balance(BANK)
+    local wallet = read_balance(WALLET)
+    if bank ~= nil and bank >= needed then
+        local next_bank = add_cash(BANK, -needed)
+        if next_bank ~= nil then
+            return true, nil
+        end
+    end
+    if wallet ~= nil and wallet >= needed then
+        local next_wallet = add_cash(WALLET, -needed)
+        if next_wallet ~= nil then
+            return true, nil
+        end
+    end
+    if bank ~= nil and wallet ~= nil and bank + wallet >= needed then
+        local from_bank = bank
+        local from_wallet = needed - bank
+        if from_bank > 0 then
+            local after_bank = add_cash(BANK, -from_bank)
+            if after_bank == nil then
+                return false, "Bank debit failed."
+            end
+        end
+        if from_wallet > 0 then
+            local after_wallet = add_cash(WALLET, -from_wallet)
+            if after_wallet == nil then
+                if from_bank > 0 then
+                    add_cash(BANK, from_bank)
+                end
+                return false, "Cash debit failed."
+            end
+        end
+        return true, nil
+    end
+    local available = (bank or 0) + (wallet or 0)
+    local missing = math.max(0, needed - available)
+    return false, "Need " .. format_money(missing) .. " more."
+end
+
+local function refund_money(amount)
+    local value = math.floor(tonumber(amount) or 0)
+    if value <= 0 then
+        return true
+    end
+    local after_bank = add_cash(BANK, value)
+    if after_bank ~= nil then
+        return true
+    end
+    local after_wallet = add_cash(WALLET, value)
+    return after_wallet ~= nil
+end
+
+local function handle_is_valid(handle)
+    return type(handle) == "string" and vise.native.handle_valid(handle)
+end
+
+local function entity_exists(handle)
+    if not handle_is_valid(handle) then
+        return false
+    end
+    local ok, exists = pcall(vise.native.call, "ENTITY::DOES_ENTITY_EXIST", "h->b", handle)
+    return ok and exists == true
+end
+
+local function get_player_ped()
+    local ok, ped = pcall(vise.native.call, "PLAYER::PLAYER_PED_ID", "->h")
+    if ok and handle_is_valid(ped) then
+        return ped
+    end
+    return nil
+end
+
+local function get_player_vehicle(ped)
+    if not handle_is_valid(ped) then
+        return nil
+    end
+    local ok, veh = pcall(vise.native.call, "PED::GET_VEHICLE_PED_IS_USING", "h,b->h", ped, false)
+    if ok and entity_exists(veh) then
+        return veh
+    end
+    return nil
+end
+
+local function normalize_hash(value)
+    if type(value) == "string" then
+        local h = string.upper(value)
+        if string.sub(h, 1, 2) ~= "0X" then
+            h = "0X" .. h
+        end
+        return h
+    elseif type(value) == "number" then
+        return string.upper(string.format("0x%016X", value))
+    end
+    return ""
+end
+
+local function read_current_vehicle_info()
+    if not vise.native.available() then
+        return nil
+    end
+    local ped = get_player_ped()
+    if ped == nil then
+        return nil
+    end
+    local veh = get_player_vehicle(ped)
+    if veh == nil then
+        return nil
+    end
+    local ok, model = pcall(vise.native.call, "ENTITY::GET_ENTITY_MODEL", "h->u64", veh)
+    if not ok or model == nil then
+        return nil
+    end
+    local hash = normalize_hash(model)
+    if hash == "" then
+        return nil
+    end
+    for _, entry in ipairs(CATALOG) do
+        if string.upper(entry.hash) == hash then
+            return {
+                handle = veh,
+                hash = hash,
+                kind = entry.kind,
+                label = entry.label,
+                app = entry.app,
+                catalog_id = entry.id,
+                fee = entry.fee,
+            }
+        end
+    end
+    local kind = nil
+    local ok_boat, is_boat = pcall(vise.native.call, "VEHICLE::IS_THIS_MODEL_A_BOAT", "u64->b", hash)
+    if ok_boat and is_boat == true then
+        kind = "boat"
+    else
+        local ok_heli, is_heli = pcall(vise.native.call, "VEHICLE::IS_THIS_MODEL_A_HELI", "u64->b", hash)
+        if ok_heli and is_heli == true then
+            kind = "heli"
+        else
+            local ok_plane, is_plane = pcall(vise.native.call, "VEHICLE::IS_THIS_MODEL_A_PLANE", "u64->b", hash)
+            if ok_plane and is_plane == true then
+                kind = "plane"
+            end
+        end
+    end
+    if kind == nil then
+        return nil
+    end
+    return {
+        handle = veh,
+        hash = hash,
+        kind = kind,
+        label = "Unlisted " .. string.lower(kind_label(kind)),
+        app = app_of_kind(kind),
+        catalog_id = nil,
+        fee = custom_registration_fee(kind),
+    }
+end
+
+local function water_height_at(x, y, ref_z)
+    local out = buffer.create(4)
+    local ok, hit = pcall(
+        vise.native.call,
+        "WATER::GET_WATER_HEIGHT_NO_WAVES",
+        "v3,buf->b",
+        x,
+        y,
+        ref_z,
+        out
+    )
+    if ok and hit == true then
+        local z = buffer.readf32(out, 0)
+        if z == z and z > -50.0 and z < 300.0 then
+            return z
+        end
+    end
+    return nil
+end
+
+local function ground_height_at(x, y, ref_z)
+    local out_z = buffer.create(4)
+    local out_n = buffer.create(16)
+    local ok, hit = pcall(
+        vise.native.call,
+        "MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD",
+        "v3,buf,buf->b",
+        x,
+        y,
+        ref_z,
+        out_z,
+        out_n
+    )
+    if ok and hit == true then
+        local z = buffer.readf32(out_z, 0)
+        local nz = buffer.readf32(out_n, 8)
+        if z == z then
+            if nz ~= nz or nz == 0.0 then
+                nz = 1.0
+            end
+            return z, nz
+        end
+    end
+    return nil, nil
+end
+
+local function water_hit_at(x, y, ref_high, ref_low)
+    local h = water_height_at(x, y, ref_high)
+    if h == nil then
+        h = water_height_at(x, y, ref_low)
+    end
+    return h
+end
+
+local function water_depth_at(x, y, h)
+    local gz = ground_height_at(x, y, math.max(h or 0.0, 0.0) + 25.0)
+    if gz == nil then
+        -- No seabed collision here: open/deep water (or unstreamed area treated as deep for berth scans).
+        return 12.0, nil
+    end
+    return h - gz, gz
+end
+
+local WATER_SEARCH_RINGS = { 0, 15, 30, 45, 60, 75, 90, 105, 120, 140, 160, 180, 210, 240, 280, 320, 360, 400, 450, 500 }
+local WATER_SEARCH_DIRS = {
+    { 0.0, 1.0 }, { 0.383, 0.924 }, { 0.707, 0.707 }, { 0.924, 0.383 },
+    { 1.0, 0.0 }, { 0.924, -0.383 }, { 0.707, -0.707 }, { 0.383, -0.924 },
+    { 0.0, -1.0 }, { -0.383, -0.924 }, { -0.707, -0.707 }, { -0.924, -0.383 },
+    { -1.0, 0.0 }, { -0.924, 0.383 }, { -0.707, 0.707 }, { -0.383, 0.924 },
+}
+
+-- Finds navigable open water near a marina: water hit plus enough depth (seabed below the surface)
+-- so boats spawn afloat instead of on the road or in a puddle. Falls back to the nearest shallow hit.
+local function find_water_near(venue)
+    local ref_high = math.max(venue.z, 0.0) + 40.0
+    local ref_low = venue.z + 3.0
+    local shallow = nil
+    for _, dist in ipairs(WATER_SEARCH_RINGS) do
+        for _, d in ipairs(WATER_SEARCH_DIRS) do
+            local x = venue.x + d[1] * dist
+            local y = venue.y + d[2] * dist
+            local h = water_hit_at(x, y, ref_high, ref_low)
+            if h ~= nil and h > venue.z - 35.0 and h < venue.z + 20.0 then
+                local depth = water_depth_at(x, y, h)
+                if depth ~= nil and depth >= 1.2 then
+                    return x, y, h + 0.35, true
+                elseif depth ~= nil and depth > 0.05 and shallow == nil then
+                    shallow = { x = x, y = y, z = h + 0.35 }
+                end
+            end
+        end
+    end
+    if shallow ~= nil then
+        return shallow.x, shallow.y, shallow.z, true
+    end
+    return venue.x, venue.y, math.max(0.0, venue.z - 2.0), false
+end
+
+-- Auto-calibrated slots for every shipped venue (generated by the probe/calibration scan:
+-- deep water berths for marinas, flat dry apron/tarmac spots for airports). Dynamic scans
+-- below stay as the fallback for custom venues or if a table entry is missing.
+local CALIBRATED_SLOTS = {
+    -- Marinas: deep-water berth slots (z = water height + 0.4), resolved automatically by the in-game scan.
+    brians = {
+        { x = -2616.2, y = -5847.9, z = 0.70 },
+        { x = -2616.2, y = -5837.9, z = 0.70 },
+        { x = -2626.2, y = -5847.9, z = 0.70 },
+        { x = -2616.2, y = -5857.9, z = 0.70 },
+    },
+    brooks = {
+        { x = -6561.4, y = 4276.1, z = 0.70 },
+        { x = -6551.4, y = 4276.1, z = 0.70 },
+        { x = -6561.4, y = 4286.1, z = 0.70 },
+        { x = -6571.4, y = 4276.1, z = 0.70 },
+    },
+    cpt_omalley = {
+        { x = -2390.4, y = 3957.0, z = 20.40 },
+        { x = -2380.4, y = 3957.0, z = 20.40 },
+        { x = -2390.4, y = 3967.0, z = 20.40 },
+        { x = -2400.4, y = 3957.0, z = 20.40 },
+    },
+    overkeel = {
+        { x = -1166.2, y = 7614.0, z = 0.70 },
+        { x = -1156.2, y = 7614.0, z = 0.70 },
+        { x = -1166.2, y = 7624.0, z = 0.70 },
+        { x = -1176.2, y = 7614.0, z = 0.70 },
+    },
+    royal_bay = {
+        { x = -4582.9, y = -3290.2, z = 0.70 },
+        { x = -4572.9, y = -3290.2, z = 0.70 },
+        { x = -4582.9, y = -3280.2, z = 0.70 },
+        { x = -4592.9, y = -3290.2, z = 0.70 },
+    },
+    marina_building = {
+        { x = -4946.1, y = -3182.2, z = 0.70 },
+        { x = -4936.1, y = -3182.2, z = 0.70 },
+        { x = -4946.1, y = -3172.2, z = 0.70 },
+        { x = -4956.1, y = -3182.2, z = 0.70 },
+    },
+    harrison = {
+        { x = 1322.3, y = 256.0, z = 0.70 },
+        { x = 1312.3, y = 256.0, z = 0.70 },
+        { x = 1322.3, y = 246.0, z = 0.70 },
+        { x = 1332.3, y = 246.0, z = 0.70 },
+    },
+    vc_boat_storage = {
+        { x = -1359.4, y = -193.9, z = 0.70 },
+        { x = -1349.4, y = -193.9, z = 0.70 },
+        { x = -1359.4, y = -183.9, z = 0.70 },
+        { x = -1369.4, y = -193.9, z = 0.70 },
+    },
+    -- Airports: flat dry apron/runway slots (z = ground height), resolved automatically by the same scan.
+    wild_hog = {
+        { x = -7175.0, y = 3448.7, z = 6.27 },
+        { x = -7150.0, y = 3448.7, z = 6.19 },
+        { x = -7175.0, y = 3473.7, z = 6.03 },
+        { x = -7200.0, y = 3448.7, z = 5.51 },
+    },
+    seaplane_base = {
+        { x = -1514.5, y = 4345.4, z = 25.81 },
+        { x = -1489.5, y = 4345.4, z = 25.97 },
+        { x = -1514.5, y = 4370.4, z = 25.13 },
+        { x = -1539.5, y = 4345.4, z = 25.23 },
+    },
+    hj_edwards = {
+        { x = -5834.5, y = -2384.3, z = 1.18 },
+        { x = -5809.5, y = -2384.3, z = 1.04 },
+        { x = -5834.5, y = -2359.3, z = 1.05 },
+        { x = -5859.5, y = -2384.3, z = 1.43 },
+    },
+    hangar_vice = {
+        { x = -1952.0, y = -403.9, z = 2.44 },
+        { x = -1927.0, y = -403.9, z = 2.44 },
+        { x = -1952.0, y = -378.9, z = 2.44 },
+        { x = -1977.0, y = -403.9, z = 2.28 },
+    },
+    -- VCIA = Autograph Aviation Hangar 2. Slot 1 is the yellow helipad ring directly
+    -- in front of the doors; the remaining slots are open apron parking for fixed-wing aircraft.
+    vcia = {
+        { x = -2501.6, y = -136.2, z = 4.5 },
+        { x = -2524.7, y = -129.7, z = 4.5 },
+        { x = -2478.5, y = -142.7, z = 4.5 },
+        { x = -2507.0, y = -155.4, z = 4.5 },
+    },
+}
+
+-- Cached water berth anchors for marinas: used by both the map blips and boat retrieval
+-- so stored boats show on water (not on the road at the POI) and spawn where the blip is.
+local venue_boat_slots = {}
+
+local function calibrated_slot(venue, slot_index, kind)
+    local baked = CALIBRATED_SLOTS[venue.id]
+    if baked == nil or #baked == 0 then
+        return nil
+    end
+    local idx = math.floor(tonumber(slot_index) or 0)
+    -- Airports with a helipad out front keep slot 1 for rotorcraft; planes use the apron slots.
+    if venue.helipad and kind ~= nil and kind ~= "heli" then
+        idx += 1
+    end
+    idx = ((idx % #baked) + #baked) % #baked + 1
+    local s = baked[idx]
+    return { x = s.x, y = s.y, z = s.z }
+end
+
+local function boat_slot_position(venue, slot_index)
+    local baked = calibrated_slot(venue, slot_index)
+    if baked ~= nil then
+        return baked
+    end
+    local slots = venue_boat_slots[venue.id]
+    if slots == nil then
+        slots = {}
+        local bx, by, bz, found = nil, nil, nil, false
+        if venue.boat_x ~= nil and venue.boat_y ~= nil then
+            bx = venue.boat_x
+            by = venue.boat_y
+            local h = water_height_at(bx, by, math.max(venue.z, 0.0) + 40.0)
+            if h == nil then
+                h = water_height_at(bx, by, venue.z + 3.0)
+            end
+            bz = (if h ~= nil then h else (venue.boat_z or venue.z)) + 0.35
+            found = h ~= nil
+        end
+        if not found then
+            bx, by, bz, found = find_water_near(venue)
+        end
+        if found and bx ~= nil then
+            local base_h = bz - 0.35
+            local base_depth = water_depth_at(bx, by, base_h)
+            local min_depth = math.max(0.9, (base_depth or 1.2) - 0.6)
+            local offsets = {
+                { 0.0, 0.0 }, { 10.0, 0.0 }, { 0.0, 10.0 }, { -10.0, 0.0 }, { 0.0, -10.0 },
+                { 10.0, 10.0 }, { 10.0, -10.0 }, { -10.0, 10.0 }, { -10.0, -10.0 },
+                { 20.0, 0.0 }, { 0.0, 20.0 }, { -20.0, 0.0 }, { 0.0, -20.0 },
+            }
+            local ref = math.max(base_h, 0.0) + 12.0
+            for _, off in ipairs(offsets) do
+                local x = bx + off[1]
+                local y = by + off[2]
+                local h = water_hit_at(x, y, ref, base_h + 4.0)
+                if h ~= nil and math.abs(h - base_h) <= 0.9 then
+                    local depth = water_depth_at(x, y, h)
+                    if depth ~= nil and depth >= min_depth then
+                        table.insert(slots, { x = x, y = y, z = h + 0.4 })
+                    end
+                end
+            end
+            if #slots == 0 then
+                table.insert(slots, { x = bx, y = by, z = bz })
+            end
+        end
+        venue_boat_slots[venue.id] = slots
+    end
+    if #slots == 0 then
+        return nil
+    end
+    local idx = ((math.floor(tonumber(slot_index) or 0) % #slots) + #slots) % #slots + 1
+    return slots[idx]
+end
+
+
+local function set_waypoint(x, y, z)
+    pcall(vise.native.call, "HUD::_SET_NEW_WAYPOINT_AT_COORD", "f32,f32,f32,i32->", x, y, z, 0)
+end
+
+local function delete_entity_handle(handle)
+    if not entity_exists(handle) then
+        return true
+    end
+    pcall(vise.native.call, "ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", handle, true, true)
+    local ok = pcall(vise.native.call, "ENTITY::DELETE_ENTITY", "buf->", buffer.fromstring(handle))
+    return ok
+end
+
+-- ---------------------------------------------------------------------------
+-- App/UI state
+-- ---------------------------------------------------------------------------
+
+local active_app = nil
+local notices = { aero = "", marine = "" }
+local balances = { bank = nil, wallet = nil }
+local current_info = nil
+local pending_action = nil
+local live_vehicles = {}
+local live_meta = {} -- rec.id -> { order, venue, app }
+local live_order = 0
+local spawn_job = nil
+local law_override_active = false
+local law_check_timer = 0.0
+local current_vehicle_timer = 0.0
+local balance_timer = 0.0
+local input_timer = 0.0
+
+local handle_back -- forward declaration for app navigation callbacks
+
+local pad_kind = "none"
+
+apps.aero = { visible = false, id = "wing-it" }
+apps.marine = { visible = false, id = "berth-control" }
+
+-- ---------------------------------------------------------------------------
+-- Map blips: owned hangars/berths and owned / spawned aircraft and boats
+-- ---------------------------------------------------------------------------
+
+local map_layer = {
+    ready = false,
+    disabled = false,
+    warned = false,
+    next_init = 0.0,
+    sync_timer = 0.0,
+    sprites = {},
+    styles = {},
+    blips = {}, -- key -> { id, x, y, z, style_key }
+}
+
+local MAP_SPRITE_DEFS = {
+    hangar = { image = "leonida_registry/map/hangar.png", size = 1.0 },
+    berth = { image = "leonida_registry/map/berth.png", size = 1.0 },
+    plane = { image = "leonida_registry/map/plane.png", size = 0.85 },
+    heli = { image = "leonida_registry/map/heli.png", size = 0.85 },
+    boat = { image = "leonida_registry/map/boat.png", size = 0.85 },
+}
+
+-- Auto-resolved aircraft parking slots for airports: scans flat, open, dry ground around the
+-- airport POI (normal pointing up, 8 flat neighbours, no water) so aircraft spawn on tarmac rather
+-- than on the entrance road or a roof. Cached per airport like the marina water slots.
+local venue_air_slots = {}
+local AIR_NEIGHBOR_OFFSETS = {
+    { 25.0, 0.0 }, { -25.0, 0.0 }, { 0.0, 25.0 }, { 0.0, -25.0 },
+    { 18.0, 18.0 }, { 18.0, -18.0 }, { -18.0, 18.0 }, { -18.0, -18.0 },
+}
+
+local function flat_ground_at(x, y, ref_z)
+    local gz, nz = ground_height_at(x, y, ref_z)
+    if gz == nil then
+        return nil
+    end
+    if nz ~= nil and nz < 0.95 then
+        return nil
+    end
+    local h = water_hit_at(x, y, math.max(gz, 0.0) + 30.0, gz + 4.0)
+    if h ~= nil and gz < h + 0.6 then
+        return nil
+    end
+    return gz
+end
+
+local function airport_anchor(venue)
+    local ref = math.max(venue.z, 0.0) + 12.0
+    local radius = math.max(tonumber(venue.radius) or 240.0, 200.0)
+    local best = nil
+    local dist = math.max(45.0, math.min(110.0, radius * 0.3))
+    while dist <= radius do
+        for _, d in ipairs(WATER_SEARCH_DIRS) do
+            local x = venue.x + d[1] * dist
+            local y = venue.y + d[2] * dist
+            local gz = flat_ground_at(x, y, ref)
+            if gz ~= nil then
+                local count = 1
+                for _, off in ipairs(AIR_NEIGHBOR_OFFSETS) do
+                    local nz2 = flat_ground_at(x + off[1], y + off[2], ref)
+                    if nz2 ~= nil and math.abs(nz2 - gz) <= 1.25 then
+                        count += 1
+                    end
+                end
+                if count >= 6 then
+                    local score = count * 1000.0 - dist * 0.15
+                    if best == nil or score > best.score then
+                        best = { x = x, y = y, z = gz, score = score, count = count }
+                    end
+                    if count == 8 then
+                        return x, y, gz
+                    end
+                end
+            end
+        end
+        dist += 22.0
+    end
+    if best ~= nil then
+        return best.x, best.y, best.z
+    end
+    local gz = flat_ground_at(venue.x, venue.y, ref)
+    return venue.x, venue.y, (if gz ~= nil then gz else venue.z)
+end
+
+local function airport_slot_position(venue, slot_index, kind)
+    local baked = calibrated_slot(venue, slot_index, kind)
+    if baked ~= nil then
+        return baked
+    end
+    local slots = venue_air_slots[venue.id]
+    if slots == nil then
+        slots = {}
+        local ax, ay, az = airport_anchor(venue)
+        local ref = math.max(venue.z, 0.0) + 12.0
+        table.insert(slots, { x = ax, y = ay, z = az })
+        local offsets = {
+            { 25.0, 0.0 }, { 0.0, 25.0 }, { -25.0, 0.0 }, { 0.0, -25.0 },
+            { 50.0, 0.0 }, { 0.0, 50.0 }, { -50.0, 0.0 }, { 0.0, -50.0 },
+            { 25.0, 25.0 }, { 25.0, -25.0 }, { -25.0, 25.0 }, { -25.0, -25.0 },
+        }
+        for _, off in ipairs(offsets) do
+            if #slots >= 4 then
+                break
+            end
+            local x = ax + off[1]
+            local y = ay + off[2]
+            local gz = flat_ground_at(x, y, ref)
+            if gz ~= nil and math.abs(gz - az) <= 1.5 then
+                table.insert(slots, { x = x, y = y, z = gz })
+            end
+        end
+        venue_air_slots[venue.id] = slots
+    end
+    local idx = ((math.floor(tonumber(slot_index) or 0) % #slots) + #slots) % #slots + 1
+    return slots[idx]
+end
+
+local function vehicle_slot_index_for(rec)
+    local slot = 0
+    local app = app_of_kind(rec.kind)
+    for _, item in ipairs(ledger.vehicles) do
+        if item.id == rec.id then
+            break
+        end
+        if item.home == rec.home and app_of_kind(item.kind) == app then
+            slot += 1
+        end
+    end
+    return slot
+end
+
+local function cleanup_map_layer()
+    if GameUI == nil or type(GameUI.map) ~= "table" then
+        map_layer.blips = {}
+        map_layer.styles = {}
+        map_layer.sprites = {}
+        map_layer.ready = false
+        return
+    end
+    local map = GameUI.map
+    if type(map.remove_blip) == "function" then
+        for _, entry in pairs(map_layer.blips) do
+            pcall(map.remove_blip, entry.id)
+        end
+    end
+    map_layer.blips = {}
+    if type(map.remove_style) == "function" then
+        for key in pairs(map_layer.styles) do
+            pcall(map.remove_style, "lr_" .. key)
+        end
+    end
+    map_layer.styles = {}
+    if type(map.remove_sprite) == "function" then
+        for key in pairs(map_layer.sprites) do
+            pcall(map.remove_sprite, "lr_" .. key)
+        end
+    end
+    map_layer.sprites = {}
+    map_layer.ready = false
+end
+
+local function init_map_layer()
+    if map_layer.ready then
+        return true
+    end
+    if map_layer.disabled then
+        return false
+    end
+    if GameUI == nil or type(GameUI.map) ~= "table" then
+        map_layer.disabled = true
+        if not map_layer.warned then
+            map_layer.warned = true
+            vise.log("leonida_registry: map blips unavailable (game_ui map bridge missing)")
+        end
+        return false
+    end
+    local map = GameUI.map
+    if type(map.sprite) ~= "function" or type(map.style) ~= "function" or type(map.blip) ~= "function" then
+        map_layer.disabled = true
+        if not map_layer.warned then
+            map_layer.warned = true
+            vise.log("leonida_registry: map blips unavailable (map style/sprite calls missing)")
+        end
+        return false
+    end
+    local keys = { "hangar", "berth", "plane", "heli", "boat" }
+    for _, key in ipairs(keys) do
+        local def = MAP_SPRITE_DEFS[key]
+        local sprite, sprite_err = map.sprite("lr_" .. key, {
+            image = def.image,
+            frame = "none",
+        })
+        if type(sprite) ~= "number" or sprite == 0 then
+            if not map_layer.warned then
+                map_layer.warned = true
+                vise.log("leonida_registry: map sprite failed (" .. key .. "): " .. tostring(sprite_err or "unavailable"))
+            end
+            cleanup_map_layer()
+            return false
+        end
+        map_layer.sprites[key] = sprite
+        local style, style_err = map.style("lr_" .. key, {
+            sprite = sprite,
+            size = def.size,
+        })
+        if type(style) ~= "number" or style == 0 then
+            if not map_layer.warned then
+                map_layer.warned = true
+                vise.log("leonida_registry: map style failed (" .. key .. "): " .. tostring(style_err or "unavailable"))
+            end
+            cleanup_map_layer()
+            return false
+        end
+        map_layer.styles[key] = style
+    end
+    map_layer.ready = true
+    vise.log("leonida_registry: map blips ready (owned hangars/berths and aircraft/boats)")
+    return true
+end
+
+local function vehicle_map_style(kind)
+    if kind == "boat" then
+        return "boat"
+    elseif kind == "heli" then
+        return "heli"
+    end
+    return "plane"
+end
+
+local function stored_vehicle_position(venue, slot_index, kind)
+    if kind == "boat" then
+        local pos = boat_slot_position(venue, slot_index)
+        if pos ~= nil then
+            return pos.x, pos.y, pos.z
+        end
+    else
+        local pos = airport_slot_position(venue, slot_index, kind)
+        if pos ~= nil then
+            return pos.x, pos.y, pos.z + 0.3
+        end
+    end
+    local angle = (slot_index % 8) * 0.7853981634
+    local radius = 36.0
+    return venue.x + math.cos(angle) * radius, venue.y + math.sin(angle) * radius, venue.z + 1.0
+end
+
+local function sync_map_layer(dt)
+    if type(GameUI) == "table" and type(GameUI.update) == "function" then
+        pcall(GameUI.update)
+    end
+    if map_layer.disabled then
+        return
+    end
+    map_layer.next_init -= dt
+    map_layer.sync_timer -= dt
+    if map_layer.sync_timer > 0.0 then
+        return
+    end
+    map_layer.sync_timer = 0.4
+    if not vise.native.available() then
+        return
+    end
+    if not map_layer.ready then
+        if map_layer.next_init > 0.0 then
+            return
+        end
+        map_layer.next_init = 8.0
+        if not init_map_layer() then
+            return
+        end
+    end
+    local map = GameUI.map
+    local desired = {}
+    for _, app in ipairs({ "aero", "marine" }) do
+        for _, venue in ipairs(VENUES[app]) do
+            if ledger.props[app][venue.id] then
+                local style_key = if app == "aero" then "hangar" else "berth"
+                local suffix = if app == "aero" then " Hangar" else " Berth"
+                local vx, vy, vz = venue.x, venue.y, venue.z + 1.0
+                if app == "marine" then
+                    local berth = boat_slot_position(venue, 0)
+                    if berth ~= nil then
+                        vx, vy, vz = berth.x, berth.y, berth.z
+                    end
+                elseif venue.building_blip then
+                    vx, vy, vz = venue.x, venue.y, venue.z + 1.0
+                else
+                    local apron = airport_slot_position(venue, 0)
+                    if apron ~= nil then
+                        vx, vy, vz = apron.x, apron.y, apron.z + 0.3
+                    end
+                end
+                desired["venue:" .. app .. ":" .. venue.id] = {
+                    style_key = style_key,
+                    text = venue.short .. suffix,
+                    x = vx,
+                    y = vy,
+                    z = vz,
+                }
+            end
+        end
+    end
+    local stored_slots = {}
+    for _, rec in ipairs(ledger.vehicles) do
+        local style_key = vehicle_map_style(rec.kind)
+        local x, y, z = nil, nil, nil
+        local handle = live_vehicles[rec.id]
+        if handle ~= nil and entity_exists(handle) then
+            local ok_c, cx, cy, cz = pcall(vise.native.call, "ENTITY::GET_ENTITY_COORDS", "h,b->v3", handle, true)
+            if ok_c and type(cx) == "number" and type(cy) == "number" and type(cz) == "number" then
+                x, y, z = cx, cy, cz
+            end
+        end
+        if x == nil then
+            local app = app_of_kind(rec.kind)
+            local venue = venue_by_id(app, rec.home)
+            if venue ~= nil then
+                local slot_key = venue.id
+                if venue.helipad then
+                    slot_key = venue.id .. ":" .. (if rec.kind == "heli" then "heli" else "plane")
+                end
+                local slot = stored_slots[slot_key] or 0
+                stored_slots[slot_key] = slot + 1
+                x, y, z = stored_vehicle_position(venue, slot, rec.kind)
+            end
+        end
+        if x ~= nil then
+            desired["vehicle:" .. rec.id] = {
+                style_key = style_key,
+                text = rec.label,
+                x = x,
+                y = y,
+                z = z,
+            }
+        end
+    end
+    for key, entry in pairs(map_layer.blips) do
+        if desired[key] == nil then
+            pcall(map.remove_blip, entry.id)
+            map_layer.blips[key] = nil
+        end
+    end
+    for key, target in pairs(desired) do
+        local existing = map_layer.blips[key]
+        if existing ~= nil then
+            local dx = existing.x - target.x
+            local dy = existing.y - target.y
+            local dz = existing.z - target.z
+            if dx * dx + dy * dy + dz * dz > 0.25 then
+                local ok = pcall(
+                    vise.native.call,
+                    "MAP::SET_BLIP_COORDS",
+                    "i32,v3->b",
+                    existing.id,
+                    target.x,
+                    target.y,
+                    target.z
+                )
+                if ok then
+                    existing.x = target.x
+                    existing.y = target.y
+                    existing.z = target.z
+                end
+            end
+        else
+            local style = map_layer.styles[target.style_key]
+            if style ~= nil then
+                local id = map.blip({ x = target.x, y = target.y, z = target.z }, { style = style, text = target.text })
+                if id == nil then
+                    id = map.blip({ x = target.x, y = target.y, z = target.z }, { style = style })
+                end
+                if type(id) == "number" and id ~= 0 then
+                    map_layer.blips[key] = {
+                        id = id,
+                        x = target.x,
+                        y = target.y,
+                        z = target.z,
+                        style_key = target.style_key,
+                    }
+                end
+            end
+        end
+    end
+end
+
+-- ---------------------------------------------------------------------------
+-- Hangar doors: walk the world-door registry, find hangar door objects at
+-- owned airports, then unlock and open/close them on demand.
+-- ---------------------------------------------------------------------------
+
+-- GTA VI 1.0.2.1 model hashes are 64-bit MM3-64 values (not GTA V JOAAT32).
+local HANGAR_DOOR_MODEL_64 = {
+    ["0x0B9A2CBB6BDA8AE3"] = "prop_am_door_hangar_04a_l", -- vise-validate: model-hash
+    ["0xDF673116CE4CCA2D"] = "prop_am_door_hangar_04a_r", -- vise-validate: model-hash
+    ["0xBB30E8034B39C5D2"] = "prop_am_door_hangar_03a_l", -- vise-validate: model-hash
+    ["0x67A9A92152DA686A"] = "prop_am_door_hangar_03a_r", -- vise-validate: model-hash
+    ["0x3685F787CC17C26D"] = "prop_am_door_hangar_02a_l", -- vise-validate: model-hash
+    ["0xA71D764C1D1A2EF1"] = "prop_am_door_hangar_02a_r", -- vise-validate: model-hash
+    ["0x8626ED6E86EB3EAE"] = "prop_am_door_hangar_01a_l", -- vise-validate: model-hash
+    ["0x15E89DDDB2845B92"] = "prop_am_door_hangar_01a_r", -- vise-validate: model-hash
+    ["0x1A0E0867692C3BCC"] = "prop_am_door_tr_abi_18_hangar_01a_l", -- vise-validate: model-hash
+    ["0xB5B1F10E31EA793F"] = "prop_am_door_tr_abi_18_hangar_01a_r", -- vise-validate: model-hash
+    ["0x2310AAF3CC25A857"] = "prop_am_door_tr_mari_hangar_01a_l", -- vise-validate: model-hash
+    ["0x6F3C741726091560"] = "prop_am_door_tr_mari_hangar_01a_r", -- vise-validate: model-hash
+    ["0x24C6D1CFA3E572F3"] = "prop_am_door_tr_mari_hangar_02a_l", -- vise-validate: model-hash
+    ["0x39531470AB9EF03B"] = "prop_am_door_tr_mari_hangar_02a_r", -- vise-validate: model-hash
+    ["0x817C5543C33FAC91"] = "prop_am_door_res_hangar_01a_16m5x5m", -- vise-validate: model-hash
+    ["0x7A04F36A0572328B"] = "prop_am_door_res_hangar_01a_16m6x10m", -- vise-validate: model-hash
+    ["0xBDA070A0F025D8FF"] = "tr_abi_18_hangardoor_l", -- vise-validate: model-hash
+    ["0xCAC9D5708B437696"] = "tr_abi_18_hangardoor_r", -- vise-validate: model-hash
+    ["0x86E5CECE4064AEC6"] = "tr_abi_18_hangardoor_damaged", -- vise-validate: model-hash
+}
+
+local door_runtime = {
+    base = nil,
+    next_base_try = 0.0,
+    scan_timer = 0.0,
+    control_timer = 0.0,
+    now = 0.0,
+    modes = {},
+    discovered = {},
+    scan_logged = {},
+    logged_state = {},
+    model_64 = nil,
+    warned_base = false,
+    prompt = nil,
+    prompt_text = nil,
+    prompt_failed_at = -100.0,
+}
+local airport_gate_runtime = {}
+
+local function read_u64_num(addr)
+    if type(vise.memory) ~= "table" or type(vise.memory.read) ~= "function" then
+        return nil
+    end
+    local b = vise.memory.read(addr, 8)
+    if b == nil then
+        return nil
+    end
+    local lo = buffer.readu32(b, 0)
+    local hi = buffer.readu32(b, 4)
+    return lo + hi * 4294967296.0
+end
+
+local function looks_like_game_image(base)
+    if type(vise.memory) ~= "table" or type(vise.memory.read) ~= "function" then
+        return false
+    end
+    if type(base) ~= "number" or base < 0x10000 then
+        return false
+    end
+    local hdr = vise.memory.read(base, 2)
+    if hdr == nil or buffer.readu8(hdr, 0) ~= 0x4D or buffer.readu8(hdr, 1) ~= 0x5A then
+        return false
+    end
+    local reg = vise.memory.read(base + 0x7C22880, 16)
+    if reg == nil then
+        return false
+    end
+    local groups = buffer.readu32(reg, 0)
+    local doors = buffer.readu32(reg, 4)
+    local gp_lo = buffer.readu32(reg, 8)
+    local gp_hi = buffer.readu32(reg, 12)
+    local groups_ptr = gp_lo + gp_hi * 4294967296.0
+    if groups < 4 or groups > 4096 or groups % 2 ~= 0 then
+        return false
+    end
+    local n = groups
+    while n > 1 do
+        if n % 2 ~= 0 then
+            return false
+        end
+        n = math.floor(n / 2)
+    end
+    if doors < 1 or doors > 200000 or groups_ptr < 0x10000 then
+        return false
+    end
+    local probe = vise.memory.read(groups_ptr, 16)
+    return probe ~= nil
+end
+
+local function get_game_image_base()
+    if door_runtime.base ~= nil then
+        return door_runtime.base
+    end
+    if door_runtime.next_base_try > 0.0 then
+        return nil
+    end
+    if type(vise.memory) ~= "table" or type(vise.memory.read) ~= "function" then
+        door_runtime.next_base_try = 5.0
+        return nil
+    end
+    local preferred = 0x140000000
+    if looks_like_game_image(preferred) then
+        door_runtime.base = preferred
+        return preferred
+    end
+    local ok, ptr = pcall(vise.native.call, "HUD::_CREATE_EMPTY_LOCALIZED_TEXT", "->u64")
+    if ok and type(ptr) == "string" and ptr ~= "0x0000000000000000" then
+        local b = vise.memory.read(ptr, 32)
+        if b ~= nil then
+            -- The returned text object holds pointers into the game module. Scan down in 64 KiB
+            -- PE-alignment steps from each pointer for the MZ header and verify the door registry.
+            for qi = 0, 3 do
+                local lo = buffer.readu32(b, qi * 8)
+                local hi = buffer.readu32(b, qi * 8 + 4)
+                local qword = hi * 4294967296.0 + lo
+                if qword > 0x10000 then
+                    local cand = math.floor(qword / 65536.0) * 65536.0
+                    for _ = 1, 4096 do
+                        if cand < 0x10000 then
+                            break
+                        end
+                        local hdr = vise.memory.read(cand, 2)
+                        if hdr ~= nil and buffer.readu8(hdr, 0) == 0x4D and buffer.readu8(hdr, 1) == 0x5A then
+                            if looks_like_game_image(cand) then
+                                door_runtime.base = cand
+                                vise.log(string.format("leonida_registry: game image base resolved 0x%X", cand))
+                                return cand
+                            end
+                        end
+                        cand -= 65536.0
+                    end
+                end
+            end
+        end
+    end
+    door_runtime.next_base_try = 8.0
+    if not door_runtime.warned_base then
+        door_runtime.warned_base = true
+        vise.log("leonida_registry: hangar doors unavailable (game image base not resolved)")
+    end
+    return nil
+end
+
+local function get_object_pool()
+    local base = door_runtime.base
+    if base == nil or type(vise.memory) ~= "table" or type(vise.memory.read) ~= "function" then
+        return nil
+    end
+    local raw = read_u64_num(base + 0xABBE2E8)
+    local candidates = {}
+    if raw ~= nil then
+        table.insert(candidates, raw)
+    end
+    table.insert(candidates, base + 0xABBE2E8)
+    for _, addr in ipairs(candidates) do
+        local hb = vise.memory.read(addr, 64)
+        if hb ~= nil then
+            local items_lo = buffer.readu32(hb, 0)
+            local items_hi = buffer.readu32(hb, 4)
+            local items = items_lo + items_hi * 4294967296.0
+            local item_size = buffer.readu32(hb, 8)
+            local capacity = buffer.readu32(hb, 12)
+            if
+                items > 0x10000
+                and item_size >= 0x80
+                and item_size <= 0x400
+                and capacity >= 1000
+                and capacity <= 100000
+            then
+                return { items = items, item_size = item_size, capacity = capacity }
+            end
+        end
+    end
+    return nil
+end
+
+local function door_model_name(arch_addr)
+    local b = vise.memory.read(arch_addr + 0x60, 8)
+    if b == nil then
+        return nil
+    end
+    local lo = buffer.readu32(b, 0)
+    local hi = buffer.readu32(b, 4)
+    local hex = string.format("0x%08X%08X", hi, lo)
+    return HANGAR_DOOR_MODEL_64[hex]
+end
+
+local function resolve_door_object(pool, handle)
+    local idx = handle % 0x20000
+    if idx >= pool.capacity then
+        return nil
+    end
+    local obj_addr = pool.items + idx * pool.item_size
+    local ob = vise.memory.read(obj_addr, 0x80)
+    if ob == nil then
+        return nil
+    end
+    local arch_lo = buffer.readu32(ob, 0x20)
+    local arch_hi = buffer.readu32(ob, 0x24)
+    local arch = arch_lo + arch_hi * 4294967296.0
+    if arch < 0x10000 then
+        return nil
+    end
+    local model = door_model_name(arch)
+    if model == nil then
+        return nil
+    end
+    local lx = buffer.readf32(ob, 0x70)
+    local ly = buffer.readf32(ob, 0x74)
+    local lz = buffer.readf32(ob, 0x78)
+    local tx = buffer.readi16(ob, 0x7C)
+    local ty = buffer.readi16(ob, 0x7E)
+    local x = lx + tx * 32.0
+    local y = ly + ty * 32.0
+    local z = lz
+    if x ~= x or y ~= y or z ~= z then
+        return nil
+    end
+    if x < -30000 or x > 30000 or y < -30000 or y > 30000 then
+        x = lx
+        y = ly
+        z = lz
+    end
+    return { model = model, x = x, y = y, z = z }
+end
+
+local function scan_hangar_doors_for(venue)
+    local base = get_game_image_base()
+    if base == nil then
+        return nil, 0
+    end
+    local reg = vise.memory.read(base + 0x7C22880, 16)
+    if reg == nil then
+        return nil, 0
+    end
+    local group_count = buffer.readu32(reg, 0)
+    local gp_lo = buffer.readu32(reg, 8)
+    local gp_hi = buffer.readu32(reg, 12)
+    local groups_ptr = gp_lo + gp_hi * 4294967296.0
+    if group_count < 4 or group_count > 4096 or groups_ptr < 0x10000 then
+        return nil, 0
+    end
+    local pool = get_object_pool()
+    local found = {}
+    local scanned = 0
+    local limit = tonumber(venue.door_radius) or (venue.radius + 180.0)
+    local limit2 = limit * limit
+    for gi = 0, group_count - 1 do
+        local gb = vise.memory.read(groups_ptr + gi * 0x110, 0x110)
+        if gb ~= nil then
+            for si = 0, 15 do
+                local ctrl = buffer.readu8(gb, si)
+                if ctrl < 0x80 then
+                    local off = 16 + si * 16
+                    local id_lo = buffer.readu32(gb, off)
+                    local id_hi = buffer.readu32(gb, off + 4)
+                    local rec_lo = buffer.readu32(gb, off + 8)
+                    local rec_hi = buffer.readu32(gb, off + 12)
+                    local rec_ptr = rec_lo + rec_hi * 4294967296.0
+                    if rec_ptr > 0x10000 then
+                        local rb = vise.memory.read(rec_ptr, 0x38)
+                        if
+                            rb ~= nil
+                            and buffer.readu32(rb, 0x10) == id_lo
+                            and buffer.readu32(rb, 0x14) == id_hi
+                        then
+                            scanned += 1
+                            local obj_handle = buffer.readu32(rb, 0x2C)
+                            local flags = buffer.readu32(rb, 0x34)
+                            if pool ~= nil and obj_handle ~= 0x1FFFF and obj_handle ~= 0 then
+                                local info = resolve_door_object(pool, obj_handle)
+                                if info ~= nil then
+                                    local dx = info.x - venue.x
+                                    local dy = info.y - venue.y
+                                    local dz = info.z - venue.z
+                                    if dx * dx + dy * dy + dz * dz <= limit2 then
+                                        local id_hex = string.format("0x%08X%08X", id_hi, id_lo)
+                                        found[id_hex] = {
+                                            id_hex = id_hex,
+                                            rec_ptr = rec_ptr,
+                                            flags = flags,
+                                            model = info.model,
+                                            x = info.x,
+                                            y = info.y,
+                                            z = info.z,
+                                            target = nil,
+                                            last_set = -100.0,
+                                            last_ratio = nil,
+                                            last_ratio_change = -100.0,
+                                            unlock_sent = false,
+                                            last_unlock = -100.0,
+                                            skipped = false,
+                                            logged_target = nil,
+                                        }
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return found, scanned
+end
+
+local function known_doors_for(venue)
+    local out = {}
+    if venue.known_doors == nil then
+        return out
+    end
+    for _, d in ipairs(venue.known_doors) do
+        out[d.id] = {
+            id_hex = d.id,
+            rec_ptr = nil,
+            flags = if d.locked then 0x01000001 else 0,
+            model = d.model,
+            x = d.x,
+            y = d.y,
+            z = d.z,
+            target = nil,
+            last_set = -100.0,
+            last_ratio = nil,
+            last_ratio_change = -100.0,
+            unlock_sent = false,
+            last_unlock = -100.0,
+            unlock_ready_at = 0.0,
+            skipped = false,
+            logged_target = nil,
+            known = true,
+            locked = d.locked == true,
+        }
+    end
+    return out
+end
+
+local function door_current_flags(rec)
+    if rec.rec_ptr ~= nil and type(vise.memory) == "table" and type(vise.memory.read) == "function" then
+        local b = vise.memory.read(rec.rec_ptr + 0x34, 4)
+        if b ~= nil then
+            return buffer.readu32(b, 0)
+        end
+    end
+    return rec.flags or 0
+end
+
+local function door_current_ratio(rec)
+    local ok, ratio = pcall(vise.native.call, "OBJECT::_GET_DOOR_OPEN_RATIO", "u64->f32", rec.id_hex)
+    if ok and type(ratio) == "number" then
+        return ratio
+    end
+    return nil
+end
+
+local function apply_hangar_door(rec, want_open, now)
+    if rec.known then
+        -- Baked door ids have no record pointer, so track the lock ourselves: send the
+        -- unlock request once, wait one control tick, then drive the door ratio.
+        if rec.locked then
+            if not want_open then
+                return false
+            end
+            if not rec.unlock_sent then
+                rec.unlock_sent = true
+                rec.last_unlock = now
+                rec.unlock_ready_at = now + 1.5
+                pcall(
+                    vise.native.call,
+                    "OBJECT::_REQUEST_SET_DOOR_FLAGS",
+                    "u64,b,i32,i32,i32->",
+                    rec.id_hex,
+                    true,
+                    1,
+                    0,
+                    0
+                )
+            end
+            if now < (rec.unlock_ready_at or 0.0) then
+                return false
+            end
+            rec.locked = false
+            rec.unlock_sent = false
+        end
+    else
+        local flags = door_current_flags(rec)
+        rec.flags = flags
+        if flags % 2 == 1 then
+            if not rec.unlock_sent or now - (rec.last_unlock or -100.0) > 4.0 then
+                rec.unlock_sent = true
+                rec.last_unlock = now
+                pcall(
+                    vise.native.call,
+                    "OBJECT::_REQUEST_SET_DOOR_FLAGS",
+                    "u64,b,i32,i32,i32->",
+                    rec.id_hex,
+                    true,
+                    1,
+                    0,
+                    0
+                )
+            end
+            return false
+        end
+        rec.unlock_sent = false
+    end
+    local target = if want_open then 1.0 else 0.0
+    local ratio = door_current_ratio(rec)
+    if ratio ~= nil then
+        if rec.last_ratio == nil or math.abs(ratio - rec.last_ratio) > 0.005 then
+            rec.last_ratio = ratio
+            rec.last_ratio_change = now
+        end
+    end
+    if rec.target == target then
+        if ratio ~= nil and math.abs(ratio - target) <= 0.12 then
+            return false
+        end
+        -- If the door is still physically swinging, never re-issue the setter: mode 2
+        -- restarts the physics and a slow/heavy hangar leaf would never finish opening.
+        if ratio ~= nil and rec.last_ratio_change ~= nil and now - rec.last_ratio_change < 6.0 then
+            return false
+        end
+        if now - (rec.last_set or -100.0) < 6.0 then
+            return false
+        end
+    end
+    pcall(
+        vise.native.call,
+        "OBJECT::_SET_DOOR_OPEN_RATIO",
+        "u64,f32,b,i32->",
+        rec.id_hex,
+        target,
+        false,
+        2
+    )
+    rec.target = target
+    rec.last_set = now
+    if rec.logged_target ~= target then
+        rec.logged_target = target
+        return true
+    end
+    return false
+end
+
+local function door_mode_name(venue_id)
+    -- Manual by default: doors stay shut until opened from the phone app or the door prompt.
+    return door_runtime.modes[venue_id] or "closed"
+end
+
+local function door_mode_index(venue_id)
+    local mode = door_mode_name(venue_id)
+    if mode == "open" then
+        return 2
+    elseif mode == "auto" then
+        return 3
+    end
+    return 1
+end
+
+local function set_door_mode_index(venue_id, idx)
+    local mode = "closed"
+    if idx == 2 then
+        mode = "open"
+    elseif idx == 3 then
+        mode = "auto"
+    end
+    door_runtime.modes[venue_id] = mode
+    door_runtime.control_timer = 0.0
+    door_runtime.scan_timer = math.min(door_runtime.scan_timer, 0.0)
+end
+
+local function update_door_interaction_prompt(now)
+    local wants_prompt = ledger.props.aero.vcia == true and GameUI ~= nil and type(GameUI.prompt) == "function"
+    if wants_prompt then
+        local mode = door_mode_name("vcia")
+        local text = if mode == "open" then "CLOSE HANGAR DOOR" else "OPEN HANGAR DOOR"
+        if door_runtime.prompt == nil then
+            if now - (door_runtime.prompt_failed_at or -100.0) < 3.0 then
+                return
+            end
+            local handle, _err = GameUI.prompt({
+                text = text,
+                at = { x = -2494.7, y = -111.7, z = 4.7 },
+                on_press = function()
+                    local cur = door_mode_name("vcia")
+                    local next_mode = if cur == "open" then "closed" else "open"
+                    door_runtime.modes.vcia = next_mode
+                    door_runtime.control_timer = 0.0
+                    door_runtime.scan_timer = math.min(door_runtime.scan_timer, 0.0)
+                    notices.aero = if next_mode == "open" then "Hangar doors opening." else "Hangar doors closing."
+                    if apps.aero ~= nil and apps.aero.visible then
+                        rebuild_rows("aero")
+                    end
+                end,
+            })
+            if handle ~= nil then
+                door_runtime.prompt = handle
+                door_runtime.prompt_text = text
+            else
+                door_runtime.prompt_failed_at = now
+            end
+        elseif door_runtime.prompt_text ~= text then
+            local ok = pcall(door_runtime.prompt.set_text, door_runtime.prompt, text)
+            if ok then
+                door_runtime.prompt_text = text
+            end
+        end
+    elseif door_runtime.prompt ~= nil then
+        pcall(door_runtime.prompt.remove, door_runtime.prompt)
+        door_runtime.prompt = nil
+        door_runtime.prompt_text = nil
+    end
+end
+
+local function gate_boom_ratio(id)
+    local ok, r = pcall(vise.native.call, "OBJECT::_GET_DOOR_OPEN_RATIO", "u64->f32", id)
+    if ok and type(r) == "number" then
+        return math.abs(r)
+    end
+    return 0.0
+end
+
+local function unlock_gate_boom_arms(gate)
+    for _, id in ipairs(gate.ids) do
+        pcall(vise.native.call, "OBJECT::_REQUEST_SET_DOOR_FLAGS", "u64,b,i32,i32,i32->", id, true, 1, 0, 0)
+    end
+end
+
+local function set_gate_boom_ratio(gate, want_open)
+    local target = if want_open then 1.0 else 0.0
+    for _, id in ipairs(gate.ids) do
+        pcall(vise.native.call, "OBJECT::_SET_DOOR_OPEN_RATIO", "u64,f32,b,i32->", id, target, false, 2)
+    end
+end
+
+local function gate_boom_moving(gate)
+    for _, id in ipairs(gate.ids) do
+        if gate_boom_ratio(id) > 0.01 then
+            return true
+        end
+    end
+    return false
+end
+
+local function update_vcia_gates(now, px, py)
+    local venue = nil
+    for _, v in ipairs(AIRPORTS) do
+        if v.id == "vcia" then
+            venue = v
+            break
+        end
+    end
+    if venue == nil or venue.gates == nil then
+        return
+    end
+    local owned = ledger.props.aero.vcia == true
+    local open_r2 = 35.0 * 35.0
+    local close_r2 = 55.0 * 55.0
+    for gi, gate in ipairs(venue.gates) do
+        local dx = px - gate.x
+        local dy = py - gate.y
+        local d2 = dx * dx + dy * dy
+        local state = airport_gate_runtime[gi]
+        if state == nil then
+            state = { open = false, opening = false, stage = "unlock", last_set = -100.0 }
+            airport_gate_runtime[gi] = state
+        end
+        local beyond_close = d2 > close_r2
+        if state.open then
+            if (not owned) or beyond_close then
+                set_gate_boom_ratio(gate, false)
+                state.open = false
+                state.opening = false
+                state.last_set = now
+                if owned then
+                    vise.log("leonida_registry: closing airport gate (" .. gate.name .. ")")
+                end
+            else
+                -- The game's boom-arm/door logic releases the arm (target -> 0, drive mode 0)
+                -- a few seconds after it is raised. Re-assert the open target every tick
+                -- (0.5 s) so the arm stays raised while the owner is at the gate.
+                set_gate_boom_ratio(gate, true)
+                state.last_set = now
+            end
+        elseif state.opening then
+            if (not owned) or beyond_close then
+                set_gate_boom_ratio(gate, false)
+                state.opening = false
+                state.last_set = now
+                if owned then
+                    vise.log("leonida_registry: closing airport gate (" .. gate.name .. ")")
+                end
+            elseif state.stage == "unlock" then
+                -- Let the unlock request rebuild the door record before driving the ratio.
+                if now - (state.last_set or -100.0) >= 1.5 then
+                    set_gate_boom_ratio(gate, true)
+                    state.stage = "set"
+                    state.last_set = now
+                end
+            elseif gate_boom_moving(gate) then
+                state.opening = false
+                state.open = true
+            elseif now - (state.last_set or -100.0) >= 1.5 then
+                set_gate_boom_ratio(gate, true)
+                state.last_set = now
+            end
+        elseif owned and d2 <= open_r2 then
+            state.opening = true
+            state.stage = "unlock"
+            state.last_set = now
+            unlock_gate_boom_arms(gate)
+            vise.log("leonida_registry: opening airport gate (" .. gate.name .. ")")
+        end
+    end
+end
+
+local function update_hangar_doors(dt)
+    if type(vise.memory) ~= "table" or type(vise.memory.read) ~= "function" or not vise.native.available() then
+        return
+    end
+    door_runtime.next_base_try -= dt
+    door_runtime.control_timer -= dt
+    if door_runtime.control_timer > 0.0 then
+        return
+    end
+    door_runtime.control_timer = 0.5
+    door_runtime.now += 0.5
+    local now = door_runtime.now
+    update_door_interaction_prompt(now)
+    local ped = get_player_ped()
+    if ped == nil then
+        return
+    end
+    local ok_c, px, py, pz = pcall(vise.native.call, "ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
+    if not ok_c or type(px) ~= "number" or type(py) ~= "number" then
+        return
+    end
+    update_vcia_gates(now, px, py)
+    local nearest = nil
+    local nearest_d2 = nil
+    for _, venue in ipairs(AIRPORTS) do
+        if ledger.props.aero[venue.id] then
+            local dx = px - venue.x
+            local dy = py - venue.y
+            local dz = pz - venue.z
+            local d2 = dx * dx + dy * dy + dz * dz
+            local scan_limit = venue.radius + 250.0
+            if d2 <= scan_limit * scan_limit and (nearest == nil or d2 < nearest_d2) then
+                nearest = venue
+                nearest_d2 = d2
+            end
+        end
+    end
+    door_runtime.scan_timer -= 0.5
+    if nearest ~= nil then
+        local dst = door_runtime.discovered[nearest.id]
+        local need_populate = dst == nil
+        if not need_populate then
+            local count = 0
+            for _ in pairs(dst) do
+                count += 1
+            end
+            need_populate = count == 0
+        end
+        if need_populate then
+            if nearest.known_doors ~= nil then
+                -- Venue has baked door ids: no registry walk at all during play.
+                local known = known_doors_for(nearest)
+                door_runtime.discovered[nearest.id] = known
+                local count = 0
+                for id_hex, rec in pairs(known) do
+                    count += 1
+                    if rec.locked and not rec.unlock_sent then
+                        rec.unlock_sent = true
+                        rec.last_unlock = now
+                        rec.unlock_ready_at = now + 1.5
+                        pcall(
+                            vise.native.call,
+                            "OBJECT::_REQUEST_SET_DOOR_FLAGS",
+                            "u64,b,i32,i32,i32->",
+                            rec.id_hex,
+                            true,
+                            1,
+                            0,
+                            0
+                        )
+                    end
+                    vise.log(
+                        "leonida_registry: hangar door "
+                            .. tostring(id_hex)
+                            .. " ("
+                            .. tostring(rec.model)
+                            .. ") near "
+                            .. nearest.short
+                    )
+                end
+                local log_key = nearest.id .. ":" .. tostring(count)
+                if not door_runtime.scan_logged[log_key] then
+                    door_runtime.scan_logged[log_key] = true
+                    vise.log(
+                        "leonida_registry: hangar scan near "
+                            .. nearest.short
+                            .. ": "
+                            .. tostring(count)
+                            .. " door(s) found (known building doors)"
+                    )
+                end
+            elseif door_runtime.scan_timer <= 0.0 then
+                -- Fallback for custom venues without baked door ids. Walk the registry only
+                -- once (or retry slowly if the door objects were not streamed yet); a full
+                -- Luau registry walk takes well over a second, so never loop it every 1.5 s.
+                door_runtime.scan_timer = 8.0
+                local found, scanned = scan_hangar_doors_for(nearest)
+                if found ~= nil then
+                    local merged = door_runtime.discovered[nearest.id] or {}
+                    for id_hex, rec in pairs(found) do
+                        local existing = merged[id_hex]
+                        if existing ~= nil then
+                            existing.rec_ptr = rec.rec_ptr
+                            existing.flags = rec.flags
+                            existing.model = rec.model
+                            existing.x = rec.x
+                            existing.y = rec.y
+                            existing.z = rec.z
+                        else
+                            merged[id_hex] = rec
+                            vise.log(
+                                "leonida_registry: hangar door "
+                                    .. tostring(id_hex)
+                                    .. " ("
+                                    .. tostring(rec.model)
+                                    .. ") near "
+                                    .. nearest.short
+                            )
+                        end
+                    end
+                    door_runtime.discovered[nearest.id] = merged
+                    local count = 0
+                    for _ in pairs(merged) do
+                        count += 1
+                    end
+                    local log_key = nearest.id .. ":" .. tostring(count)
+                    if not door_runtime.scan_logged[log_key] then
+                        door_runtime.scan_logged[log_key] = true
+                        vise.log(
+                            "leonida_registry: hangar scan near "
+                                .. nearest.short
+                                .. ": "
+                                .. tostring(count)
+                                .. " door(s) found (registry "
+                                .. tostring(scanned or 0)
+                                .. " doors)"
+                        )
+                    end
+                end
+            end
+        end
+    end
+    for _, venue in ipairs(AIRPORTS) do
+        if ledger.props.aero[venue.id] then
+            local dst = door_runtime.discovered[venue.id]
+            if dst ~= nil then
+                local dx = px - venue.x
+                local dy = py - venue.y
+                local dz = pz - venue.z
+                local d2 = dx * dx + dy * dy + dz * dz
+                local near_limit = venue.radius + 130.0
+                local apply_limit = venue.radius + 190.0
+                local near = d2 <= near_limit * near_limit
+                local apply_near = d2 <= apply_limit * apply_limit
+                local mode = door_mode_name(venue.id)
+                local want_open = false
+                if mode == "open" then
+                    want_open = true
+                elseif mode == "closed" then
+                    want_open = false
+                else
+                    want_open = near
+                end
+                if apply_near then
+                    for _, rec in pairs(dst) do
+                        local changed = apply_hangar_door(rec, want_open, now)
+                        if changed then
+                            local state_key = venue.id .. (if want_open then ":open" else ":close")
+                            local opposite_key = venue.id .. (if want_open then ":close" else ":open")
+                            door_runtime.logged_state[opposite_key] = nil
+                            if not door_runtime.logged_state[state_key] then
+                                door_runtime.logged_state[state_key] = true
+                                vise.log(
+                                    "leonida_registry: "
+                                        .. (if want_open then "opening" else "closing")
+                                        .. " hangar doors at "
+                                        .. venue.short
+                                )
+                            end
+                        end
+                    end
+                elseif mode ~= "open" then
+                    -- If the player leaves the apron quickly (or teleports/flies off), the auto/closed
+                    -- mode still sends one close request for any door that was left open.
+                    for _, rec in pairs(dst) do
+                        if rec.target == 1.0 then
+                            local changed = apply_hangar_door(rec, false, now)
+                            if changed and not door_runtime.logged_state[venue.id .. ":close"] then
+                                door_runtime.logged_state[venue.id .. ":close"] = true
+                                door_runtime.logged_state[venue.id .. ":open"] = nil
+                                vise.log("leonida_registry: closing hangar doors at " .. venue.short)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function set_notice(which, text)
+    notices[which] = tostring(text or "")
+end
+
+local function owned_records(which)
+    local out = {}
+    for _, rec in ipairs(ledger.vehicles) do
+        if app_of_kind(rec.kind) == which then
+            table.insert(out, rec)
+        end
+    end
+    return out
+end
+
+local function owned_venues(which)
+    local out = {}
+    for _, venue in ipairs(VENUES[which]) do
+        if ledger.props[which][venue.id] then
+            table.insert(out, venue)
+        end
+    end
+    return out
+end
+
+local function venue_usage(which, venue_id)
+    local count = 0
+    for _, rec in ipairs(ledger.vehicles) do
+        if app_of_kind(rec.kind) == which and rec.home == venue_id then
+            count += 1
+        end
+    end
+    return count
+end
+
+local function find_owned_record(which, id)
+    for _, rec in ipairs(ledger.vehicles) do
+        if rec.id == id and app_of_kind(rec.kind) == which then
+            return rec
+        end
+    end
+    return nil
+end
+
+local function find_record_by_catalog(which, catalog_id)
+    for _, rec in ipairs(ledger.vehicles) do
+        if rec.catalog_id == catalog_id and app_of_kind(rec.kind) == which then
+            return rec
+        end
+    end
+    return nil
+end
+
+local function find_record_by_hash(hash)
+    local upper = string.upper(hash)
+    for _, rec in ipairs(ledger.vehicles) do
+        if record_hash(rec) == upper then
+            return rec
+        end
+    end
+    return nil
+end
+
+local function refresh_balances()
+    if not vise.native.available() then
+        return false
+    end
+    local bank, wallet = read_balances()
+    local changed = bank ~= balances.bank or wallet ~= balances.wallet
+    balances.bank = bank
+    balances.wallet = wallet
+    return changed
+end
+
+local function queue(which, action)
+    action.which = which
+    pending_action = action
+end
+
+local function go_screen(which, screen, nav)
+    local v = views[which]
+    v.screen = screen
+    v.nav = nav
+    v.home_index = 1
+    if apps[which] ~= nil and apps[which].visible then
+        rebuild_rows(which)
+    end
+end
+
+local function open_app(which)
+    local app = apps[which]
+    if app == nil then
+        return
+    end
+    for _, other in pairs(apps) do
+        if other ~= app then
+            other.visible = false
+        end
+    end
+    active_app = which
+    app.visible = true
+    views[which].screen = "main"
+    views[which].nav = nil
+    views[which].home_index = 1
+    views[which].dirty = false
+    notices[which] = ""
+    refresh_balances()
+    refresh_views_after_external_load()
+    rebuild_rows(which)
+    vise.log("leonida_registry: opened " .. which .. " (" .. tostring(app.id) .. ")")
+end
+
+local function hide_app(which)
+    if apps[which] ~= nil then
+        apps[which].visible = false
+    end
+    if active_app == which then
+        active_app = nil
+    end
+end
+
+handle_back = function(which)
+    local v = views[which]
+    if v.screen ~= "main" then
+        if v.screen == "sell" and v.nav ~= nil then
+            local id = v.nav.id
+            go_screen(which, "vehicle", { id = id })
+        elseif v.screen == "vehicle" and v.nav ~= nil and v.nav.back ~= nil then
+            go_screen(which, "main")
+        else
+            go_screen(which, "main")
+        end
+    else
+        hide_app(which)
+    end
+end
+
+-- Builds the current app page. Callbacks only queue work; native calls happen in tick.
+rebuild_rows = function(which)
+    local app = apps[which]
+    if app == nil then
+        return
+    end
+    local v = views[which]
+    local rows = {}
+    local function header(text)
+        table.insert(rows, { kind = "header", label = text })
+    end
+    local function info(text)
+        table.insert(rows, { kind = "info", label = text })
+    end
+    local function note(text)
+        table.insert(rows, { kind = "info", style = "note", label = text })
+    end
+    local function balance()
+        table.insert(rows, { kind = "info", style = "balance", bank = balances.bank, wallet = balances.wallet })
+    end
+    local function photo(image, tag)
+        table.insert(rows, { kind = "info", style = "photo", image = image, tag = tag or "" })
+    end
+    local function action(label, detail, fn, image)
+        table.insert(rows, {
+            kind = "action",
+            label = label,
+            detail = detail or "",
+            on_select = fn,
+            image = image,
+        })
+    end
+    local function choice(label, choices, value, on_change)
+        table.insert(rows, {
+            kind = "choice",
+            label = label,
+            choices = choices,
+            value = value,
+            on_change = on_change,
+        })
+    end
+
+    if v.screen == "main" then
+        balance()
+        if notices[which] ~= "" then
+            note(fit(notices[which], 40))
+        end
+        if not save_loaded then
+            info("Loading registry...")
+            v.rows = rows
+            if app.visible and publish_view ~= nil then
+                publish_view(which)
+            end
+            return
+        end
+
+        header("Register " .. string.upper(property_noun(which) == "Hangar" and "aircraft" or "boat"))
+        if current_info ~= nil and current_info.app == which then
+            info("Current: " .. fit(current_info.label, 26))
+            action(
+                "Register current",
+                price_short(current_info.fee),
+                function()
+                    queue(which, { op = "open_register" })
+                end,
+                vehicle_thumb(current_info.catalog_id, current_info.kind)
+            )
+        else
+            info(register_hint(which))
+        end
+
+        local records = owned_records(which)
+        header("My " .. vehicle_noun(which) .. " (" .. tostring(#records) .. ")")
+        if #records == 0 then
+            info("None registered yet.")
+        else
+            for _, rec in ipairs(records) do
+                local venue = venue_by_id(which, rec.home)
+                local venue_name = if venue ~= nil then venue.short else "Unknown"
+                action(fit(rec.label, 22), "Stored " .. venue_name, function()
+                    queue(which, { op = "open_vehicle", id = rec.id })
+                end, vehicle_thumb(rec.catalog_id, rec.kind))
+            end
+        end
+
+        header("Buy " .. vehicle_noun(which))
+        for _, entry in ipairs(CATALOG) do
+            if entry.app == which then
+                local owned = find_record_by_catalog(which, entry.id) ~= nil
+                action(fit(entry.label, 22), if owned then "Owned" else price_short(entry.price), function()
+                    if owned then
+                        queue(which, { op = "open_vehicle", id = entry.id })
+                    else
+                        queue(which, { op = "open_buy", id = entry.id })
+                    end
+                end, vehicle_thumb(entry.id, entry.kind))
+            end
+        end
+
+        header(property_noun_plural(which))
+        if which == "aero" then
+            info("Owned hangars grant airport access.")
+        else
+            info("Owned berths store and retrieve boats.")
+        end
+        for _, venue in ipairs(VENUES[which]) do
+            if ledger.props[which][venue.id] then
+                local used = venue_usage(which, venue.id)
+                action(fit(venue.short, 18), "Owned " .. tostring(used) .. "/" .. tostring(SLOTS_PER_PROPERTY), function()
+                    queue(which, { op = "open_property", id = venue.id })
+                end, venue_thumb(which, venue.id))
+            else
+                action("Buy " .. fit(venue.short, 18), price_short(venue.price), function()
+                    queue(which, { op = "open_buy_property", id = venue.id })
+                end, venue_thumb(which, venue.id))
+            end
+        end
+    elseif v.screen == "buy" then
+        local entry = if v.nav ~= nil and v.nav.id ~= nil then find_catalog_entry(v.nav.id) else nil
+        if entry == nil or entry.app ~= which then
+            go_screen(which, "main")
+            return
+        end
+        photo(vehicle_photo(entry.id, entry.kind), string.upper(kind_label(entry.kind)))
+        if notices[which] ~= "" then
+            note(fit(notices[which], 40))
+        end
+        header("Order " .. kind_label(entry.kind))
+        info(fit(entry.label, 32))
+        info("Price " .. format_money(entry.price))
+        local venues = owned_venues(which)
+        if #venues == 0 then
+            info("Buy a " .. string.lower(property_noun(which)) .. " first.")
+        else
+            local names = {}
+            for _, venue in ipairs(venues) do
+                table.insert(names, venue.short)
+            end
+            local idx = math.clamp(tonumber(v.home_index) or 1, 1, #venues)
+            v.home_index = idx
+            choice(property_noun(which), names, idx, function(next_idx)
+                v.home_index = next_idx
+            end)
+            info("Stored at " .. venues[idx].short)
+            action("Confirm purchase", price_short(entry.price), function()
+                queue(which, { op = "buy_vehicle", id = entry.id, home_index = v.home_index })
+            end)
+        end
+        action("Cancel", "", function()
+            queue(which, { op = "go_main" })
+        end)
+    elseif v.screen == "buy_property" then
+        local venue = if v.nav ~= nil and v.nav.id ~= nil then venue_by_id(which, v.nav.id) else nil
+        if venue == nil then
+            go_screen(which, "main")
+            return
+        end
+        photo(venue_photo(which, venue.id), string.upper(property_noun(which)))
+        if notices[which] ~= "" then
+            note(fit(notices[which], 40))
+        end
+        header("Buy " .. property_noun(which))
+        info(fit(venue.name, 34))
+        info("Price " .. format_money(venue.price))
+        if which == "aero" then
+            info("Airport access + " .. tostring(SLOTS_PER_PROPERTY) .. " aircraft slots.")
+        else
+            info("Stores up to " .. tostring(SLOTS_PER_PROPERTY) .. " boats.")
+        end
+        action("Confirm purchase", price_short(venue.price), function()
+            queue(which, { op = "buy_property", id = venue.id })
+        end)
+        action("Cancel", "", function()
+            queue(which, { op = "go_main" })
+        end)
+    elseif v.screen == "register" then
+        local has_current = current_info ~= nil and current_info.app == which
+        if has_current then
+            photo(vehicle_photo(current_info.catalog_id, current_info.kind), string.upper(kind_label(current_info.kind)))
+        end
+        if notices[which] ~= "" then
+            note(fit(notices[which], 40))
+        end
+        if not has_current then
+            info(register_hint(which))
+            action("Back", "", function()
+                queue(which, { op = "go_main" })
+            end)
+        else
+            header("Register " .. kind_label(current_info.kind))
+            info("Current: " .. fit(current_info.label, 26))
+            info("Fee " .. format_money(current_info.fee))
+            local venues = owned_venues(which)
+            if #venues == 0 then
+                info("Buy a " .. string.lower(property_noun(which)) .. " first.")
+            else
+                local names = {}
+                for _, venue in ipairs(venues) do
+                    table.insert(names, venue.short)
+                end
+                local idx = math.clamp(tonumber(v.home_index) or 1, 1, #venues)
+                v.home_index = idx
+                choice(property_noun(which), names, idx, function(next_idx)
+                    v.home_index = next_idx
+                end)
+                info("Home base: " .. venues[idx].short)
+                action("Confirm registration", price_short(current_info.fee), function()
+                    queue(which, { op = "register_vehicle", home_index = v.home_index })
+                end)
+            end
+            action("Cancel", "", function()
+                queue(which, { op = "go_main" })
+            end)
+        end
+    elseif v.screen == "vehicle" then
+        local rec = if v.nav ~= nil and v.nav.id ~= nil then find_owned_record(which, v.nav.id) else nil
+        if rec == nil then
+            go_screen(which, "main")
+            return
+        end
+        local venue = venue_by_id(which, rec.home)
+        local venue_name = if venue ~= nil then venue.short else "Unknown"
+        photo(vehicle_photo(rec.catalog_id, rec.kind), string.upper(kind_label(rec.kind)))
+        if notices[which] ~= "" then
+            note(fit(notices[which], 40))
+        end
+        header(fit(rec.label, 30))
+        info(kind_label(rec.kind) .. "  |  Stored: " .. venue_name)
+        local venues = owned_venues(which)
+        if #venues > 1 then
+            local names = {}
+            local current_idx = 1
+            for i, item in ipairs(venues) do
+                table.insert(names, item.short)
+                if item.id == rec.home then
+                    current_idx = i
+                end
+            end
+            choice("Home " .. string.lower(property_noun(which)), names, current_idx, function(next_idx)
+                queue(which, { op = "move_home", id = rec.id, home_index = next_idx })
+            end)
+        end
+        action("Retrieve", venue_name, function()
+            queue(which, { op = "retrieve", id = rec.id })
+        end)
+        local refund = math.floor((rec.price or 0) * 0.5)
+        if refund > 0 then
+            action("Sell (50%)", price_short(refund), function()
+                queue(which, { op = "open_sell", id = rec.id })
+            end)
+        end
+        action("Back", "", function()
+            queue(which, { op = "go_main" })
+        end)
+    elseif v.screen == "sell" then
+        local rec = if v.nav ~= nil and v.nav.id ~= nil then find_owned_record(which, v.nav.id) else nil
+        if rec == nil then
+            go_screen(which, "main")
+            return
+        end
+        photo(vehicle_photo(rec.catalog_id, rec.kind), string.upper(kind_label(rec.kind)))
+        if notices[which] ~= "" then
+            note(fit(notices[which], 40))
+        end
+        local refund = math.floor((rec.price or 0) * 0.5)
+        header("Sell " .. fit(rec.label, 26))
+        info("Refund " .. format_money(refund))
+        info("Removed from your registry.")
+        action("Confirm sale", price_short(refund), function()
+            queue(which, { op = "sell_vehicle", id = rec.id })
+        end)
+        action("Cancel", "", function()
+            queue(which, { op = "open_vehicle", id = rec.id })
+        end)
+    elseif v.screen == "property" then
+        local venue = if v.nav ~= nil and v.nav.id ~= nil then venue_by_id(which, v.nav.id) else nil
+        if venue == nil or not ledger.props[which][venue.id] then
+            go_screen(which, "main")
+            return
+        end
+        photo(venue_photo(which, venue.id), string.upper(property_noun(which)))
+        if notices[which] ~= "" then
+            note(fit(notices[which], 40))
+        end
+        header(fit(venue.name, 30))
+        if venue.building_name ~= nil then
+            info(fit(venue.building_name, 40))
+        end
+        local used = venue_usage(which, venue.id)
+        if which == "aero" then
+            info("Hangar  |  " .. tostring(used) .. "/" .. tostring(SLOTS_PER_PROPERTY) .. " aircraft stored")
+            info("Airport access active on this property.")
+            local modes = { "Closed", "Open" }
+            local idx = door_mode_index(venue.id)
+            choice("Hangar doors", modes, idx, function(next_idx)
+                queue(which, { op = "set_door_mode", id = venue.id, index = next_idx })
+            end)
+            local mode_line = if idx == 2
+                then "Open: doors held open"
+                else "Closed: doors held shut"
+            info(mode_line)
+            info("Manual: use the app or the door prompt.")
+        else
+            info("Berth  |  " .. tostring(used) .. "/" .. tostring(SLOTS_PER_PROPERTY) .. " boats stored")
+            info("Retrieve boats here from My boats.")
+        end
+        action("Set GPS waypoint", "", function()
+            queue(which, { op = "property_waypoint", id = venue.id })
+        end)
+        action("Back", "", function()
+            queue(which, { op = "go_main" })
+        end)
+    else
+        go_screen(which, "main")
+        return
+    end
+
+    v.rows = rows
+    if app.visible and publish_view ~= nil then
+        publish_view(which)
+    end
+end
+
+-- Called after a new story save generation is loaded. Safe before UI init too.
+refresh_views_after_external_load = function()
+    if views == nil then
+        return
+    end
+    for _, which in ipairs({ "aero", "marine" }) do
+        if views[which] ~= nil then
+            views[which].screen = "main"
+            views[which].nav = nil
+            views[which].home_index = 1
+            if apps[which] ~= nil and apps[which].visible then
+                rebuild_rows(which)
+            end
+        end
+    end
+end
+
+-- ---------------------------------------------------------------------------
+-- Vehicle spawning / retrieval
+-- ---------------------------------------------------------------------------
+
+local function spawn_target_for(which, rec, venue)
+    -- One active vehicle per venue: use the venue's primary slot for the active spawn;
+    -- stored blips for the other owned records keep their spaced storage slots.
+    local slot = 0
+    if rec.kind == "boat" then
+        local pos = boat_slot_position(venue, slot)
+        if pos ~= nil then
+            return pos.x, pos.y, pos.z, venue.heading or 0.0
+        end
+        local x, y, z = find_water_near(venue)
+        return x, y, z, venue.heading or 0.0
+    end
+    local apron = airport_slot_position(venue, slot, rec.kind)
+    if apron ~= nil then
+        return apron.x, apron.y, apron.z + 0.8, venue.heading or 0.0
+    end
+    return venue.x, venue.y, venue.z + 0.8, venue.heading or 0.0
+end
+
+local function finish_spawn_job(ok, message)
+    if spawn_job == nil then
+        return
+    end
+    local rec = spawn_job.rec
+    local which = spawn_job.which
+    if message ~= nil then
+        set_notice(which, message)
+    end
+    if apps[which] ~= nil and apps[which].visible then
+        rebuild_rows(which)
+    end
+    if spawn_job.hash ~= nil then
+        pcall(vise.native.call, "STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", spawn_job.hash)
+    end
+    local failed_job = spawn_job
+    spawn_job = nil
+    if not ok and rec ~= nil then
+        vise.log(
+            "leonida_registry: spawn failed for "
+                .. tostring(rec.label)
+                .. " at "
+                .. string.format("%.1f, %.1f, %.1f", failed_job.x, failed_job.y, failed_job.z)
+                .. ": "
+                .. tostring(message)
+        )
+    end
+end
+
+local function next_live_order()
+    live_order += 1
+    return live_order
+end
+
+local function active_entries(which)
+    local out = {}
+    for _, rec in ipairs(ledger.vehicles) do
+        local handle = live_vehicles[rec.id]
+        if handle ~= nil and entity_exists(handle) and app_of_kind(rec.kind) == which then
+            local meta = live_meta[rec.id]
+            table.insert(out, { rec = rec, handle = handle, order = (if meta ~= nil then meta.order else 0) })
+        end
+    end
+    table.sort(out, function(a, b) return a.order < b.order end)
+    return out
+end
+
+local function retire_active_entry(entry, which, why)
+    local rec = entry.rec
+    local handle = entry.handle
+    if handle == nil or not entity_exists(handle) then
+        live_vehicles[rec.id] = nil
+        live_meta[rec.id] = nil
+        return true
+    end
+    local ped = get_player_ped()
+    local current = get_player_vehicle(ped)
+    if current ~= nil and current == handle then
+        return false
+    end
+    delete_entity_handle(handle)
+    live_vehicles[rec.id] = nil
+    live_meta[rec.id] = nil
+    vise.log("leonida_registry: returned active " .. tostring(rec.kind) .. " " .. tostring(rec.id) .. " to storage (" .. tostring(why) .. ")")
+    return true
+end
+
+local function prepare_active_slot(which, rec, venue)
+    -- At most one active aircraft/boat per venue: retire the previous one so they never pile up.
+    for _, entry in ipairs(active_entries(which)) do
+        if entry.rec.id ~= rec.id and entry.rec.home == venue.id then
+            if not retire_active_entry(entry, which, "one active per venue") then
+                return false, "You're using the active " .. vehicle_noun(which) .. " at " .. venue.short .. ". Move it away first."
+            end
+        end
+    end
+    -- Overall cap per app (default 2, like the two personal cars); retire the oldest non-occupied one.
+    local active = {}
+    for _, entry in ipairs(active_entries(which)) do
+        if entry.rec.id ~= rec.id then
+            table.insert(active, entry)
+        end
+    end
+    while #active >= MAX_ACTIVE_PER_APP do
+        local retired = false
+        for idx = 1, #active do
+            if retire_active_entry(active[idx], which, "active limit " .. tostring(MAX_ACTIVE_PER_APP)) then
+                table.remove(active, idx)
+                retired = true
+                break
+            end
+        end
+        if not retired then
+            return false, "Active limit is " .. tostring(MAX_ACTIVE_PER_APP) .. " " .. vehicle_noun(which) .. ". You're in the others."
+        end
+    end
+    return true
+end
+
+local function start_retrieve(which, id)
+    local rec = find_owned_record(which, id)
+    if rec == nil then
+        return
+    end
+    local venue = venue_by_id(which, rec.home)
+    if venue == nil then
+        set_notice(which, "Home base missing.")
+        rebuild_rows(which)
+        return
+    end
+    if spawn_job ~= nil then
+        set_notice(which, "A retrieval is already in progress.")
+        rebuild_rows(which)
+        return
+    end
+    local can_retrieve, slot_err = prepare_active_slot(which, rec, venue)
+    if not can_retrieve then
+        set_notice(which, slot_err or "No free active slot.")
+        rebuild_rows(which)
+        return
+    end
+    local x, y, z, heading = spawn_target_for(which, rec, venue)
+    local existing = live_vehicles[rec.id]
+    if existing ~= nil and entity_exists(existing) then
+        local ped = get_player_ped()
+        local current = get_player_vehicle(ped)
+        if current ~= nil and current == existing then
+            set_notice(which, "You're already in it.")
+            rebuild_rows(which)
+            return
+        end
+        pcall(
+            vise.native.call,
+            "ENTITY::SET_ENTITY_COORDS_NO_OFFSET",
+            "h,v3,b,b,b,f32->",
+            existing,
+            x,
+            y,
+            z,
+            false,
+            false,
+            false,
+            0.0
+        )
+        pcall(vise.native.call, "ENTITY::SET_ENTITY_HEADING", "h,f32->", existing, heading)
+        if rec.kind == "boat" then
+            pcall(vise.native.call, "VEHICLE::SET_VEHICLE_FIXED", "h->", existing)
+            pcall(vise.native.call, "VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", existing, true, true, false)
+        else
+            pcall(vise.native.call, "VEHICLE::SET_VEHICLE_FIXED", "h->", existing)
+            pcall(vise.native.call, "VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY", "h,b,i32,b->b", existing, true, 0, true)
+        end
+        live_meta[rec.id] = { order = next_live_order(), venue = venue.id, app = which }
+        set_waypoint(x, y, z)
+        set_notice(which, "Moved " .. fit(rec.label, 18) .. " to " .. venue.short .. ".")
+        rebuild_rows(which)
+        return
+    end
+
+    local hash = record_hash(rec)
+    if hash == "" then
+        set_notice(which, "Missing vehicle model.")
+        rebuild_rows(which)
+        return
+    end
+    pcall(vise.native.call, "STREAMING::REQUEST_MODEL", "u64->", hash)
+    spawn_job = {
+        which = which,
+        rec = rec,
+        hash = hash,
+        venue = venue,
+        x = x,
+        y = y,
+        z = z,
+        heading = heading,
+        phase = "load",
+        waited = 0.0,
+    }
+    set_notice(which, "Calling in " .. fit(rec.label, 18) .. "...")
+    rebuild_rows(which)
+end
+
+local function hash_low32(hash_text)
+    local s = string.upper(tostring(hash_text or ""))
+    local n = tonumber(string.sub(s, -8), 16)
+    return n
+end
+
+-- GTA VI spawned/bought vehicles carry a tracker part (like a stolen car tracker); the game
+-- reports tracked vehicles to police, which raises a wanted level while flying/driving.
+-- Remove every tracker item and the TRACKER slot itself with the game's remove-part native.
+local TRACKER_SLOT = 0x8C570222
+local TRACKER_ITEMS = {
+    0x8BC8BE8D, -- basic_tracker
+    0x3A402C7E, -- integrated_tracker
+    0xBCD8A25F, -- advanced_tracker
+    0x6CFDDD3E, -- military_tracker
+    0x2147F71C, -- unnamed tracker
+    TRACKER_SLOT,
+}
+local tracker_logged = {}
+local tracker_cleared_logged = {}
+local tracker_check_timer = 0.0
+
+local function read_tracker_slot(veh)
+    local ok, val = pcall(
+        vise.native.call,
+        "VEHICLE::_GET_CURRENT_MOD_ITEM_IN_SLOT_ON_VEHICLE",
+        "h,u32->u32",
+        veh,
+        TRACKER_SLOT
+    )
+    if ok and type(val) == "number" then
+        return val
+    end
+    return nil
+end
+
+local function slot_has_tracker(val)
+    return val ~= nil and val ~= 0 and val ~= 4294967295 and val ~= -1
+end
+
+local function strip_vehicle_tracker(veh, label)
+    if veh == nil or not entity_exists(veh) then
+        return false
+    end
+    local key = tostring(veh)
+    local before = read_tracker_slot(veh)
+    if not tracker_logged[key] or slot_has_tracker(before) then
+        for _, item in ipairs(TRACKER_ITEMS) do
+            pcall(vise.native.call, "VEHICLE::_REMOVE_MOD_ITEM_FROM_VEHICLE", "h,u32->", veh, item)
+        end
+        local after = read_tracker_slot(veh)
+        if not tracker_logged[key] then
+            tracker_logged[key] = true
+            vise.log(
+                string.format(
+                    "leonida_registry: tracker strip %s slot before=%s immediate_after=%s (removal applies next frames)",
+                    tostring(label or "vehicle"),
+                    tostring(before),
+                    tostring(after)
+                )
+            )
+        end
+        return not slot_has_tracker(after)
+    end
+    if tracker_logged[key] and not tracker_cleared_logged[key] then
+        tracker_cleared_logged[key] = true
+        vise.log("leonida_registry: tracker cleared " .. tostring(label or "vehicle") .. " slot=0")
+    end
+    return true
+end
+
+-- Finds a vehicle that was just created by VISE::_CREATE_VEHICLE (which returns no handle).
+-- Uses the ItemSet inventory route from VISE's vehicle cookbook and filters by model hash;
+-- GET_CLOSEST_VEHICLE with a model filter is not reliable for non-car vehicles in 1.0.2.1.
+local function find_vehicle_near(x, y, z, hash, radius)
+    local target = hash_low32(hash)
+    if target == nil then
+        return nil
+    end
+    local okc, set = pcall(vise.native.call, "ITEMSETS::CREATE_ITEMSET", "b->i32", true)
+    if not (okc and type(set) == "number" and set > 0) then
+        return nil
+    end
+    local found = nil
+    local okp, count = pcall(
+        vise.native.call,
+        "ENTITY::_GET_ENTITIES_NEAR_POINT",
+        "v3,f32,i32,i32->i32",
+        x,
+        y,
+        z,
+        radius,
+        set,
+        2
+    )
+    if okp and type(count) == "number" and count > 0 then
+        for i = 0, math.min(count - 1, 30) do
+            local oki, item = pcall(
+                vise.native.call,
+                "ITEMSETS::GET_INDEXED_ITEM_IN_ITEMSET",
+                "i32,i32->i32",
+                i,
+                set
+            )
+            if oki and type(item) == "number" then
+                local okv, veh = pcall(vise.native.call, "MISC::_GET_VEHICLE_FROM_INDEXED_ITEM", "i32->h", item)
+                if okv and veh ~= nil and veh ~= "" and veh ~= 0 and entity_exists(veh) then
+                    local okm, model = pcall(vise.native.call, "ENTITY::GET_ENTITY_MODEL", "h->u32", veh)
+                    if okm and tonumber(model) == target then
+                        found = veh
+                        break
+                    end
+                end
+            end
+        end
+    end
+    pcall(vise.native.call, "ITEMSETS::DESTROY_ITEMSET", "i32->", set)
+    return found
+end
+
+local function advance_spawn_job(dt)
+    if spawn_job == nil then
+        return
+    end
+    spawn_job.waited += dt
+    if spawn_job.phase == "load" then
+        local ok, loaded = pcall(vise.native.call, "STREAMING::HAS_MODEL_LOADED", "u64->b", spawn_job.hash)
+        if ok and loaded == true then
+            local ok_c, status = pcall(
+                vise.native.call,
+                "VISE::_CREATE_VEHICLE",
+                "u64,v3,f32->i32",
+                spawn_job.hash,
+                spawn_job.x,
+                spawn_job.y,
+                spawn_job.z,
+                spawn_job.heading
+            )
+            if ok_c and status == 1 then
+                spawn_job.phase = "find"
+                spawn_job.waited = 0.0
+            elseif ok_c and status == 0 then
+                -- Queue busy: retry next tick.
+            else
+                finish_spawn_job(false, "The game refused the vehicle spawn.")
+            end
+        elseif spawn_job.waited > 8.0 then
+            finish_spawn_job(false, "The vehicle model did not load.")
+        end
+    elseif spawn_job.phase == "find" then
+        spawn_job.find_timer = (spawn_job.find_timer or 0.0) - dt
+        local veh = nil
+        if spawn_job.find_timer <= 0.0 then
+            spawn_job.find_timer = 0.2
+            veh = find_vehicle_near(spawn_job.x, spawn_job.y, spawn_job.z, spawn_job.hash, 35.0)
+        end
+        if veh ~= nil and entity_exists(veh) then
+            pcall(vise.native.call, "ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", veh, true, true)
+            if spawn_job.rec.kind == "boat" then
+                pcall(vise.native.call, "VEHICLE::SET_VEHICLE_FIXED", "h->", veh)
+                pcall(vise.native.call, "VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", veh, true, true, false)
+            else
+                pcall(vise.native.call, "VEHICLE::SET_VEHICLE_FIXED", "h->", veh)
+                pcall(vise.native.call, "VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY", "h,b,i32,b->b", veh, true, 0, true)
+            end
+            local rec = spawn_job.rec
+            live_vehicles[rec.id] = veh
+            live_meta[rec.id] = { order = next_live_order(), venue = spawn_job.venue.id, app = spawn_job.which }
+            strip_vehicle_tracker(veh, rec.id)
+            set_waypoint(spawn_job.x, spawn_job.y, spawn_job.z)
+            finish_spawn_job(true, "Retrieved " .. fit(rec.label, 18) .. " at " .. spawn_job.venue.short .. ".")
+        elseif spawn_job.waited > 8.0 then
+            finish_spawn_job(false, "Vehicle did not appear at the venue.")
+        end
+    else
+        finish_spawn_job(false, "Spawn request lost.")
+    end
+end
+
+-- ---------------------------------------------------------------------------
+-- Airport access (owned hangar = no airport trespass response)
+-- ---------------------------------------------------------------------------
+
+local law_clear_logged = false
+local law_grace_timer = 0.0
+local law_saved_max_wanted = nil
+local airport_calm_peds = {}
+local airport_calm_timer = 0.0
+local airport_calm_logged = false
+local airport_calm_count = 0
+
+local function pcall_native(name, sig, ...)
+    local ok = pcall(vise.native.call, name, sig, ...)
+    return ok
+end
+
+local function apply_airport_law_suppression(ped, on)
+    -- Combining the player ignore flag with the LAW per-ped suppression bits stops the
+    -- airport trespass system from reporting crimes while inside an owned airport.
+    pcall(vise.native.call, "PLAYER::SET_POLICE_IGNORE_PLAYER", "h,b->", ped, on)
+    -- VISE Peacekeeper "Everyone Friendly": ambient peds/guards/airport workers ignore the
+    -- player instead of turning hostile while the player is on their own airport grounds.
+    pcall(vise.native.call, "PLAYER::SET_EVERYONE_IGNORE_PLAYER", "h,b->", ped, on)
+    pcall(vise.native.call, "LAW::_SET_ALL_LAW_IGNORE_PED", "h,b->", ped, on)
+    pcall(vise.native.call, "LAW::_SET_ALL_POLICE_IGNORE_PED", "h,b->", ped, on)
+    pcall(vise.native.call, "LAW::_SUPPRESS_LAW_REACTIONS_TO_PED", "h,b->", ped, on)
+    pcall(vise.native.call, "LAW::_SUPPRESS_LAW_DETECTION_FOR_PED", "h,b->", ped, on)
+    pcall(vise.native.call, "LAW::_SUPPRESS_WITNESS_REPORTS_FOR_PED", "h,b->", ped, on)
+    pcall(vise.native.call, "LAW::_SUPPRESS_WITNESSES_FOR_PED", "h,b->", ped, on)
+    pcall(vise.native.call, "LAW::_SET_ALL_PEDS_IGNORE_PED_CRIMES", "h,b->", ped, on)
+    pcall(vise.native.call, "LAW::_SET_WANTED_SUPPRESSED", "b->", on)
+    if on then
+        -- Prevent dispatchers/police/airport radio chatter from reporting the owner to
+        -- dispatch, and pin the wanted cap to zero while on owned airport grounds (or
+        -- while departing in an owned aircraft).
+        if law_saved_max_wanted == nil then
+            local okmax, maxw = pcall(vise.native.call, "PLAYER::GET_MAX_WANTED_LEVEL", "->i32")
+            law_saved_max_wanted = if okmax and type(maxw) == "number" then math.floor(maxw) else 6
+        end
+        pcall(vise.native.call, "PLAYER::SET_MAX_WANTED_LEVEL", "i32->", 0)
+        pcall(vise.native.call, "AUDIO::_SET_AMBIENT_POLICE_REPORTS_DISABLED", "->")
+    elseif law_saved_max_wanted ~= nil then
+        pcall(vise.native.call, "PLAYER::SET_MAX_WANTED_LEVEL", "i32->", law_saved_max_wanted)
+        law_saved_max_wanted = nil
+    end
+end
+
+local function player_in_owned_aircraft(ped)
+    local veh = get_player_vehicle(ped)
+    if veh == nil then
+        return false
+    end
+    local okm, model32 = pcall(vise.native.call, "ENTITY::GET_ENTITY_MODEL", "h->u32", veh)
+    if not okm then
+        return false
+    end
+    local m32 = tonumber(model32)
+    if m32 == nil then
+        return false
+    end
+    for _, rec in ipairs(ledger.vehicles) do
+        if (rec.kind == "plane" or rec.kind == "heli") and hash_low32(rec.hash) == m32 then
+            return true
+        end
+    end
+    return false
+end
+
+local function nearby_ped_handles(ped)
+    local out = {}
+    local buf = buffer.create(16)
+    local ok = pcall(vise.native.call, "PED::GET_PED_NEARBY_PEDS", "h,buf,i32->", ped, buf, -1)
+    if not ok then
+        return out
+    end
+    local arr = buffer.readu32(buf, 0) + buffer.readu32(buf, 4) * 4294967296.0
+    if arr < 0x10000 then
+        return out
+    end
+    local hdr = vise.memory.read(arr, 0x18)
+    if hdr == nil then
+        return out
+    end
+    local count = buffer.readu32(hdr, 0x08)
+    if count < 1 or count > 64 then
+        return out
+    end
+    local data = vise.memory.read(arr + 0x28, count * 16)
+    if data == nil then
+        return out
+    end
+    for i = 0, count - 1 do
+        local off = i * 16
+        local h = string.char(
+            buffer.readu8(data, off),
+            buffer.readu8(data, off + 1),
+            buffer.readu8(data, off + 2),
+            buffer.readu8(data, off + 3),
+            buffer.readu8(data, off + 4),
+            buffer.readu8(data, off + 5),
+            buffer.readu8(data, off + 6),
+            buffer.readu8(data, off + 7),
+            buffer.readu8(data, off + 8),
+            buffer.readu8(data, off + 9),
+            buffer.readu8(data, off + 10),
+            buffer.readu8(data, off + 11),
+            buffer.readu8(data, off + 12),
+            buffer.readu8(data, off + 13),
+            buffer.readu8(data, off + 14),
+            buffer.readu8(data, off + 15)
+        )
+        if vise.native.handle_valid(h) then
+            table.insert(out, h)
+        end
+    end
+    return out
+end
+
+local function pacify_owned_airport_ped(other, player_ped)
+    -- Keep the workers/guards visible and doing their own thing, but make them ignore the
+    -- owner: friendly relationship, no combat/flee/arrest reactions, and no scripted combat
+    -- targeting the player (clear only if already fighting the player).
+    local okp, is_player = pcall(vise.native.call, "PED::IS_PED_A_PLAYER", "h->b", other)
+    if okp and is_player == true then
+        return
+    end
+    local okpg, player_group = pcall(vise.native.call, "PED::GET_PED_RELATIONSHIP_GROUP_HASH", "h->u32", player_ped)
+    local okhg, ped_group = pcall(vise.native.call, "PED::GET_PED_RELATIONSHIP_GROUP_HASH", "h->u32", other)
+    local pg = tonumber(player_group) or 0
+    local hg = tonumber(ped_group) or 0
+    if okpg and okhg and pg ~= 0 and hg ~= 0 and pg ~= hg and pg ~= 0x252FF97D and hg ~= 0x252FF97D then
+        -- 1 = ACQUAINTANCE_TYPE_PED_RESPECT (VISE 1.0.2.1 re-indexed relationship enum).
+        pcall_native("PED::SET_RELATIONSHIP_BETWEEN_GROUPS", "i32,u32,u32->", 1, hg, pg)
+        pcall_native("PED::SET_RELATIONSHIP_BETWEEN_GROUPS", "i32,u32,u32->", 1, pg, hg)
+    end
+    pcall_native("PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", other, true)
+    -- 1.0.2.1 ePedScriptConfigFlags (NOT GTA V ids): don't react to explosions/fire, no
+    -- melee, can't attack friendly players, law peds only attack if player is wanted.
+    pcall_native("PED::SET_PED_CONFIG_FLAG", "h,i32,b->", other, 16, true)
+    pcall_native("PED::SET_PED_CONFIG_FLAG", "h,i32,b->", other, 17, true)
+    pcall_native("PED::SET_PED_CONFIG_FLAG", "h,i32,b->", other, 25, true)
+    pcall_native("PED::SET_PED_CONFIG_FLAG", "h,i32,b->", other, 33, false)
+    pcall_native("PED::SET_PED_CONFIG_FLAG", "h,i32,b->", other, 45, true)
+    pcall_native("PED::SET_PED_CONFIG_FLAG", "h,i32,b->", other, 50, true)
+    -- 1.0.2.1 eCombatAttributes: no always-fight/flee, arrest, charge, execute or armed brawl.
+    pcall_native("PED::SET_PED_COMBAT_ATTRIBUTES", "h,i32,b->", other, 7, false)
+    pcall_native("PED::SET_PED_COMBAT_ATTRIBUTES", "h,i32,b->", other, 8, false)
+    pcall_native("PED::SET_PED_COMBAT_ATTRIBUTES", "h,i32,b->", other, 13, false)
+    pcall_native("PED::SET_PED_COMBAT_ATTRIBUTES", "h,i32,b->", other, 16, false)
+    pcall_native("PED::SET_PED_COMBAT_ATTRIBUTES", "h,i32,b->", other, 22, false)
+    pcall_native("PED::SET_PED_COMBAT_ATTRIBUTES", "h,i32,b->", other, 23, false)
+    local okc, in_combat = pcall(vise.native.call, "PED::IS_PED_IN_COMBAT", "h,h->b", other, player_ped)
+    if okc and in_combat == true then
+        pcall_native("TASK::CLEAR_PED_TASKS", "h,b->", other, false)
+    end
+end
+
+local function update_owned_airport_peds(venue, player_ped, dt)
+    airport_calm_timer -= dt
+    if airport_calm_timer > 0.0 then
+        return
+    end
+    airport_calm_timer = 0.5
+    for _, other in ipairs(nearby_ped_handles(player_ped)) do
+        if other ~= player_ped then
+            if airport_calm_peds[other] then
+                local okc, in_combat = pcall(vise.native.call, "PED::IS_PED_IN_COMBAT", "h,h->b", other, player_ped)
+                if okc and in_combat == true then
+                    pcall_native("TASK::CLEAR_PED_TASKS", "h,b->", other, false)
+                end
+            else
+                pacify_owned_airport_ped(other, player_ped)
+                airport_calm_peds[other] = true
+                airport_calm_count += 1
+            end
+        end
+    end
+    if not airport_calm_logged and airport_calm_count > 0 then
+        airport_calm_logged = true
+        vise.log(
+            "leonida_registry: owned airport staff/security set non-hostile ("
+                .. tostring(airport_calm_count)
+                .. " peds near "
+                .. venue.short
+                .. ")"
+        )
+    end
+end
+
+local function owned_airport_at(x, y)
+    for _, venue in ipairs(AIRPORTS) do
+        if ledger.props.aero[venue.id] then
+            local dx = x - venue.x
+            local dy = y - venue.y
+            local r = tonumber(venue.access_radius) or ((tonumber(venue.radius) or 240.0) * 2.2)
+            if dx * dx + dy * dy <= r * r then
+                return venue
+            end
+        end
+    end
+    return nil
+end
+
+local function owned_airport_near_trespass(ped, x, y)
+    -- Airport grounds can extend past the venue's access radius; if the game itself says
+    -- the ped is trespassing and an owned airport is nearby, treat it as inside.
+    local ok, tres = pcall(vise.native.call, "LAW::_IS_TRESPASSING_IN_ANY_AREA", "h,i32->b", ped, 0)
+    if not (ok and tres == true) then
+        return nil
+    end
+    local best, best_d2 = nil, nil
+    for _, venue in ipairs(AIRPORTS) do
+        if ledger.props.aero[venue.id] then
+            local dx = x - venue.x
+            local dy = y - venue.y
+            local d2 = dx * dx + dy * dy
+            local r = (tonumber(venue.access_radius) or 480.0) + 900.0
+            if d2 <= r * r and (best_d2 == nil or d2 < best_d2) then
+                best, best_d2 = venue, d2
+            end
+        end
+    end
+    return best
+end
+
+local function update_airport_access(dt)
+    if not vise.native.available() then
+        return
+    end
+    law_check_timer -= dt
+    if law_check_timer > 0.0 then
+        return
+    end
+    law_check_timer = 0.2
+    local ped = get_player_ped()
+    if ped == nil then
+        return
+    end
+    local ok_c, x, y, z = pcall(vise.native.call, "ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
+    if not ok_c then
+        return
+    end
+    local venue = owned_airport_at(x, y)
+    if venue == nil then
+        venue = owned_airport_near_trespass(ped, x, y)
+    end
+    local inside = venue ~= nil
+    local in_owned_aircraft = player_in_owned_aircraft(ped)
+    if inside then
+        -- Keep a short departure grace after crossing the perimeter so a plane taking off
+        -- does not lose suppression for the few seconds before it is clear of the airport.
+        law_grace_timer = 10.0
+    elseif in_owned_aircraft then
+        law_grace_timer = math.max(law_grace_timer, 15.0)
+    else
+        law_grace_timer = math.max(0.0, law_grace_timer - 0.2)
+    end
+    local protected = inside or law_grace_timer > 0.0
+    if protected and not law_override_active then
+        law_override_active = true
+        law_clear_logged = false
+        apply_airport_law_suppression(ped, true)
+        local where = if venue ~= nil then venue.id else "owned aircraft"
+        vise.log("leonida_registry: entered owned airport perimeter (" .. tostring(where) .. "); airport staff/security non-hostile")
+    elseif not protected and law_override_active then
+        pcall(vise.native.call, "PLAYER::CLEAR_PLAYER_WANTED_LEVEL", "h->", ped)
+        law_override_active = false
+        apply_airport_law_suppression(ped, false)
+    end
+    if inside and venue ~= nil then
+        update_owned_airport_peds(venue, ped, 0.2)
+    else
+        if next(airport_calm_peds) ~= nil then
+            airport_calm_peds = {}
+        end
+        airport_calm_timer = 0.0
+        airport_calm_logged = false
+        airport_calm_count = 0
+    end
+    if protected then
+        -- The airport trespass script can already have raised stars as the zone is crossed;
+        -- clear any wanted level while protected and reinforce the ignore flags.
+        local okw, wanted = pcall(vise.native.call, "PLAYER::GET_PLAYER_WANTED_LEVEL", "h->i32", ped)
+        if okw and type(wanted) == "number" and wanted > 0 then
+            pcall(vise.native.call, "PLAYER::CLEAR_PLAYER_WANTED_LEVEL", "h->", ped)
+            apply_airport_law_suppression(ped, true)
+            if not law_clear_logged then
+                law_clear_logged = true
+                local where = if venue ~= nil then venue.id else "owned aircraft"
+                vise.log("leonida_registry: cleared trespass wanted level inside owned airport (" .. tostring(where) .. ")")
+            end
+        end
+    else
+        law_clear_logged = false
+    end
+end
+
+-- ---------------------------------------------------------------------------
+-- Action processing
+-- ---------------------------------------------------------------------------
+
+local function process_pending_action()
+    local action = pending_action
+    pending_action = nil
+    if action == nil then
+        return
+    end
+    local which = action.which
+    if which == nil or apps[which] == nil or not save_loaded then
+        return
+    end
+    local op = action.op
+    if op == "go_main" then
+        notices[which] = ""
+        go_screen(which, "main")
+        return
+    elseif op == "open_buy" then
+        if action.id ~= nil and find_catalog_entry(action.id) ~= nil then
+            notices[which] = ""
+            go_screen(which, "buy", { id = action.id })
+        end
+        return
+    elseif op == "open_buy_property" then
+        if action.id ~= nil and venue_by_id(which, action.id) ~= nil then
+            notices[which] = ""
+            go_screen(which, "buy_property", { id = action.id })
+        end
+        return
+    elseif op == "open_property" then
+        if action.id ~= nil and venue_by_id(which, action.id) ~= nil and ledger.props[which][action.id] then
+            notices[which] = ""
+            go_screen(which, "property", { id = action.id })
+        end
+        return
+    elseif op == "set_door_mode" then
+        if which == "aero" and action.id ~= nil and ledger.props.aero[action.id] then
+            set_door_mode_index(action.id, math.clamp(math.floor(tonumber(action.index) or 1), 1, 3))
+            if apps[which] ~= nil and apps[which].visible then
+                rebuild_rows(which)
+            end
+        end
+        return
+    elseif op == "property_waypoint" then
+        local venue = if action.id ~= nil then venue_by_id(which, action.id) else nil
+        if venue ~= nil then
+            set_waypoint(venue.x, venue.y, venue.z)
+            set_notice(which, "GPS set to " .. venue.short .. ".")
+            if apps[which] ~= nil and apps[which].visible then
+                rebuild_rows(which)
+            end
+        end
+        return
+    elseif op == "open_register" then
+        notices[which] = ""
+        go_screen(which, "register", {})
+        return
+    elseif op == "open_vehicle" then
+        if action.id ~= nil and find_owned_record(which, action.id) ~= nil then
+            notices[which] = ""
+            go_screen(which, "vehicle", { id = action.id })
+        end
+        return
+    elseif op == "open_sell" then
+        if action.id ~= nil and find_owned_record(which, action.id) ~= nil then
+            notices[which] = ""
+            go_screen(which, "sell", { id = action.id })
+        end
+        return
+    end
+
+    if op == "buy_property" then
+        local venue = if action.id ~= nil then venue_by_id(which, action.id) else nil
+        if venue == nil or ledger.props[which][venue.id] then
+            notices[which] = "Already owned."
+            rebuild_rows(which)
+            return
+        end
+        local paid, err = charge_money(venue.price)
+        refresh_balances()
+        if not paid then
+            notices[which] = tostring(err or "Purchase failed.")
+            rebuild_rows(which)
+            return
+        end
+        ledger.props[which][venue.id] = true
+        mark_dirty()
+        if which == "aero" then
+            notices[which] = "Bought " .. venue.short .. " - airport access unlocked."
+        else
+            notices[which] = "Bought " .. venue.short .. " berth."
+        end
+        vise.log("leonida_registry: bought property " .. venue.id .. " for " .. which)
+        go_screen(which, "main")
+        return
+    elseif op == "buy_vehicle" then
+        local entry = if action.id ~= nil then find_catalog_entry(action.id) else nil
+        if entry == nil or entry.app ~= which then
+            go_screen(which, "main")
+            return
+        end
+        if find_record_by_catalog(which, entry.id) ~= nil then
+            notices[which] = "Already registered."
+            go_screen(which, "main")
+            return
+        end
+        local venues = owned_venues(which)
+        local idx = math.clamp(math.floor(tonumber(action.home_index) or 1), 1, math.max(1, #venues))
+        local venue = venues[idx]
+        if venue == nil then
+            notices[which] = "Buy a " .. string.lower(property_noun(which)) .. " first."
+            rebuild_rows(which)
+            return
+        end
+        if venue_usage(which, venue.id) >= SLOTS_PER_PROPERTY then
+            notices[which] = venue.short .. " is full."
+            rebuild_rows(which)
+            return
+        end
+        local paid, err = charge_money(entry.price)
+        refresh_balances()
+        if not paid then
+            notices[which] = tostring(err or "Purchase failed.")
+            rebuild_rows(which)
+            return
+        end
+        local rec = make_record(entry, venue.id)
+        table.insert(ledger.vehicles, rec)
+        mark_dirty()
+        notices[which] = "Bought " .. fit(entry.label, 18) .. " at " .. venue.short .. "."
+        vise.log("leonida_registry: bought vehicle " .. entry.id .. " at " .. venue.id)
+        go_screen(which, "main")
+        return
+    elseif op == "register_vehicle" then
+        local fresh = read_current_vehicle_info()
+        if fresh == nil or fresh.app ~= which or current_info == nil or fresh.hash ~= current_info.hash then
+            notices[which] = "Get back in that " .. string.lower(kind_label(if current_info ~= nil then current_info.kind else "plane")) .. " first."
+            rebuild_rows(which)
+            return
+        end
+        current_info = fresh
+        local existing = find_record_by_hash(fresh.hash)
+        if existing ~= nil then
+            notices[which] = "Already registered: " .. fit(existing.label, 18)
+            go_screen(which, "main")
+            return
+        end
+        local venues = owned_venues(which)
+        local idx = math.clamp(math.floor(tonumber(action.home_index) or 1), 1, math.max(1, #venues))
+        local venue = venues[idx]
+        if venue == nil then
+            notices[which] = "Buy a " .. string.lower(property_noun(which)) .. " first."
+            rebuild_rows(which)
+            return
+        end
+        if venue_usage(which, venue.id) >= SLOTS_PER_PROPERTY then
+            notices[which] = venue.short .. " is full."
+            rebuild_rows(which)
+            return
+        end
+        local paid, err = charge_money(fresh.fee)
+        refresh_balances()
+        if not paid then
+            notices[which] = tostring(err or "Registration failed.")
+            rebuild_rows(which)
+            return
+        end
+        local record_id
+        local rec
+        if fresh.catalog_id ~= nil then
+            local entry = find_catalog_entry(fresh.catalog_id)
+            if entry ~= nil then
+                rec = make_record(entry, venue.id)
+            end
+        end
+        if rec == nil then
+            record_id = "x:" .. string.lower(fresh.hash)
+            rec = {
+                id = record_id,
+                catalog_id = nil,
+                kind = fresh.kind,
+                hash = fresh.hash,
+                label = sanitize_label(fresh.label),
+                price = 0,
+                home = venue.id,
+            }
+        end
+        table.insert(ledger.vehicles, rec)
+        if action.keep_handle == nil and fresh.handle ~= nil then
+            live_vehicles[rec.id] = fresh.handle
+            live_meta[rec.id] = { order = next_live_order(), venue = venue.id, app = which }
+            strip_vehicle_tracker(fresh.handle, rec.id)
+        end
+        mark_dirty()
+        notices[which] = "Registered " .. fit(rec.label, 18) .. " at " .. venue.short .. "."
+        vise.log("leonida_registry: registered " .. rec.kind .. " " .. rec.hash .. " at " .. venue.id)
+        go_screen(which, "main")
+        return
+    elseif op == "move_home" then
+        local rec = if action.id ~= nil then find_owned_record(which, action.id) else nil
+        if rec == nil then
+            go_screen(which, "main")
+            return
+        end
+        local venues = owned_venues(which)
+        local idx = math.clamp(math.floor(tonumber(action.home_index) or 1), 1, math.max(1, #venues))
+        local venue = venues[idx]
+        if venue == nil then
+            notices[which] = "No owned venue."
+            rebuild_rows(which)
+            return
+        end
+        if venue.id == rec.home then
+            rebuild_rows(which)
+            return
+        end
+        local used = 0
+        for _, item in ipairs(ledger.vehicles) do
+            if item.id ~= rec.id and app_of_kind(item.kind) == which and item.home == venue.id then
+                used += 1
+            end
+        end
+        if used >= SLOTS_PER_PROPERTY then
+            notices[which] = venue.short .. " is full."
+            rebuild_rows(which)
+            return
+        end
+        rec.home = venue.id
+        mark_dirty()
+        notices[which] = "Home base: " .. venue.short .. "."
+        rebuild_rows(which)
+        return
+    elseif op == "retrieve" then
+        if action.id ~= nil then
+            start_retrieve(which, action.id)
+        end
+        return
+    elseif op == "sell_vehicle" then
+        local rec = if action.id ~= nil then find_owned_record(which, action.id) else nil
+        if rec == nil then
+            go_screen(which, "main")
+            return
+        end
+        local live = live_vehicles[rec.id]
+        if live ~= nil and entity_exists(live) then
+            local ped = get_player_ped()
+            local current = get_player_vehicle(ped)
+            if current ~= nil and current == live then
+                notices[which] = "Exit the vehicle before selling."
+                rebuild_rows(which)
+                return
+            end
+        end
+        local refund = math.floor((rec.price or 0) * 0.5)
+        if live ~= nil and entity_exists(live) then
+            delete_entity_handle(live)
+            live_vehicles[rec.id] = nil
+        end
+        live_meta[rec.id] = nil
+        remove_record(rec.id)
+        refund_money(refund)
+        refresh_balances()
+        mark_dirty()
+        notices[which] = "Sold " .. fit(rec.label, 18) .. " for " .. format_money(refund) .. "."
+        vise.log("leonida_registry: sold " .. rec.id)
+        go_screen(which, "main")
+        return
+    end
+end
+
+-- ---------------------------------------------------------------------------
+-- phone-kit bridge: pages call registry.* and get the current screen rows back
+-- ---------------------------------------------------------------------------
+
+local APP_BY_ID = {
+    ["wing-it"] = "aero",
+    ["berth-control"] = "marine",
+}
+
+local function detail_style(row, detail)
+    if row.kind == "choice" or row.kind == "toggle" then
+        return "accent"
+    end
+    if type(detail) == "string" and string.sub(detail, 1, 1) == "$" then
+        return "price"
+    end
+    if detail == "Owned" or detail == "ON" or detail == "OFF" or detail == "Full" then
+        return "accent"
+    end
+    return "plain"
+end
+
+local function web_url(path)
+    if type(path) ~= "string" or path == "" then
+        return nil
+    end
+    if string.sub(path, 1, 1) == "/" then
+        return path
+    end
+    return "/" .. path
+end
+
+local function footer_keys()
+    if pad_kind == "dualsense" or pad_kind == "dualshock" then
+        return "X", "O"
+    elseif pad_kind == "xbox" or pad_kind == "nintendo" or pad_kind == "generic" then
+        return "A", "B"
+    end
+    return "ENTER", "BKSP"
+end
+
+serialize_view = function(which)
+    local app = apps[which]
+    local v = views[which]
+    local rows_out = {}
+    for _, row in ipairs(v.rows or {}) do
+        local kind = row.kind
+        if kind == "header" then
+            table.insert(rows_out, { kind = "header", label = tostring(row.label or "") })
+        elseif kind == "info" then
+            local style = row.style or "info"
+            if style == "balance" then
+                local has = balances.bank ~= nil or balances.wallet ~= nil
+                table.insert(rows_out, {
+                    kind = "balance",
+                    has_balance = has,
+                    bank_text = format_money(balances.bank or 0),
+                    wallet_text = format_money(balances.wallet or 0),
+                })
+            elseif style == "photo" then
+                table.insert(rows_out, {
+                    kind = "photo",
+                    image = web_url(row.image),
+                    tag = tostring(row.tag or ""),
+                })
+            elseif style == "note" then
+                table.insert(rows_out, { kind = "note", label = tostring(row.label or "") })
+            else
+                table.insert(rows_out, { kind = "info", label = tostring(row.label or "") })
+            end
+        elseif kind == "action" then
+            local detail = tostring(row.detail or "")
+            table.insert(rows_out, {
+                kind = "action",
+                label = tostring(row.label or ""),
+                detail = detail,
+                style = detail_style(row, detail),
+                image = web_url(row.image),
+            })
+        elseif kind == "choice" then
+            local choices = {}
+            for _, c in ipairs(row.choices or {}) do
+                table.insert(choices, tostring(c))
+            end
+            local idx = math.clamp(math.floor(tonumber(row.value) or 1), 1, math.max(1, #choices))
+            table.insert(rows_out, {
+                kind = "choice",
+                label = tostring(row.label or ""),
+                choices = choices,
+                value = idx,
+            })
+        elseif kind == "toggle" then
+            table.insert(rows_out, {
+                kind = "action",
+                label = tostring(row.label or ""),
+                detail = if row.value == true then "ON" else "OFF",
+                style = "accent",
+            })
+        end
+    end
+    local sel_key, back_key = footer_keys()
+    return {
+        app = app.id,
+        which = which,
+        screen = v.screen,
+        rows = rows_out,
+        select_key = sel_key,
+        back_key = back_key,
+    }
+end
+
+publish_view = function(which)
+    local app = apps[which]
+    if app == nil or not app.visible then
+        return
+    end
+    if type(vise.events) == "table" and type(vise.events.emit) == "function" then
+        pcall(vise.events.emit, "phone_kit.to_page", { name = "view", v = serialize_view(which) })
+    end
+end
+
+local function current_rows(which)
+    local v = views[which]
+    if v.rows == nil or #v.rows == 0 then
+        rebuild_rows(which)
+    end
+    return v.rows or {}
+end
+
+local function bridge_open(which)
+    open_app(which)
+    return { view = serialize_view(which), close = false }
+end
+
+local function bridge_state(which)
+    if save_loaded then
+        refresh_balances()
+    end
+    return { view = serialize_view(which), close = false }
+end
+
+local function bridge_activate(which, index)
+    local rows = current_rows(which)
+    local idx = math.floor(tonumber(index) or 0)
+    local row = rows[idx]
+    if row ~= nil then
+        if row.kind == "choice" then
+            local choices = row.choices or {}
+            if #choices > 0 then
+                local cur = math.clamp(math.floor(tonumber(row.value) or 1), 1, #choices)
+                local next_idx = (cur % #choices) + 1
+                row.value = next_idx
+                if row.on_change ~= nil then
+                    row.on_change(next_idx, row)
+                end
+            end
+        elseif row.kind == "toggle" then
+            row.value = not (row.value == true)
+            if row.on_change ~= nil then
+                row.on_change(row.value, row)
+            end
+        elseif row.on_select ~= nil then
+            row.on_select(row)
+        end
+        process_pending_action()
+    end
+    if apps[which] ~= nil and apps[which].visible then
+        rebuild_rows(which)
+    end
+    return { view = serialize_view(which), close = false }
+end
+
+local function bridge_change(which, index, step)
+    local rows = current_rows(which)
+    local idx = math.floor(tonumber(index) or 0)
+    local row = rows[idx]
+    if row ~= nil and row.kind == "choice" then
+        local choices = row.choices or {}
+        local n = #choices
+        local delta = math.floor(tonumber(step) or 0)
+        if n > 0 and delta ~= 0 then
+            local cur = math.clamp(math.floor(tonumber(row.value) or 1), 1, n)
+            local next_idx = ((cur - 1 + delta) % n) + 1
+            if next_idx ~= cur then
+                row.value = next_idx
+                if row.on_change ~= nil then
+                    row.on_change(next_idx, row)
+                end
+                process_pending_action()
+            end
+        end
+    end
+    if apps[which] ~= nil and apps[which].visible then
+        rebuild_rows(which)
+    end
+    return { view = serialize_view(which), close = false }
+end
+
+local function bridge_back(which)
+    handle_back(which)
+    if apps[which] == nil or not apps[which].visible then
+        return { close = true }
+    end
+    return { view = serialize_view(which), close = false }
+end
+
+local pending_calls = {}
+
+local function dispatch_call(c)
+    local which = APP_BY_ID[c.app]
+    if which == nil then
+        return nil
+    end
+    local fn = c.fn
+    local args = c.args or {}
+    if fn == "registry.open" then
+        return bridge_open(which)
+    elseif fn == "registry.state" then
+        if apps[which] ~= nil and not apps[which].visible then
+            return bridge_open(which)
+        end
+        if save_loaded and views[which].dirty then
+            views[which].dirty = false
+            rebuild_rows(which)
+        end
+        return bridge_state(which)
+    elseif fn == "registry.activate" then
+        return bridge_activate(which, args[1])
+    elseif fn == "registry.change" then
+        return bridge_change(which, args[1], args[2])
+    elseif fn == "registry.back" then
+        return bridge_back(which)
+    end
+    return nil
+end
+
+local function drain_phone_calls()
+    if #pending_calls == 0 then
+        return
+    end
+    local batch = pending_calls
+    pending_calls = {}
+    for _, c in ipairs(batch) do
+        local ok, res = pcall(dispatch_call, c)
+        if res ~= nil then
+            if not ok then
+                res = tostring(res)
+            end
+            pcall(vise.events.emit, "phone_kit.reply", { id = c.id, ok = ok, v = res })
+        end
+    end
+end
+
+if type(vise.events) == "table" and type(vise.events.on) == "function" then
+    vise.events.on("phone_kit.call", function(msg)
+        if type(msg) ~= "table" or type(msg.fn) ~= "string" then
+            return
+        end
+        if APP_BY_ID[msg.app] == nil then
+            return
+        end
+        if string.sub(msg.fn, 1, 9) ~= "registry." then
+            return
+        end
+        table.insert(pending_calls, {
+            id = msg.id,
+            app = msg.app,
+            fn = msg.fn,
+            args = if type(msg.args) == "table" then msg.args else {},
+        })
+    end)
+end
+
+-- ---------------------------------------------------------------------------
+-- Tick & HUD callbacks
+-- ---------------------------------------------------------------------------
+
+vise.on_tick(function(dt)
+    local step = if type(dt) == "number" and dt > 0.0 and dt < 0.5 then dt else (1.0 / 60.0)
+
+    if vise.native.available() then
+        sync_timer -= step
+        if sync_timer <= 0.0 then
+            sync_timer = 0.5
+            sync_save_state()
+        end
+        advance_spawn_job(step)
+        update_airport_access(step)
+        update_hangar_doors(step)
+        sync_map_layer(step)
+
+        current_vehicle_timer -= step
+        if current_vehicle_timer <= 0.0 then
+            current_vehicle_timer = 0.25
+            current_info = read_current_vehicle_info()
+        end
+        tracker_check_timer -= step
+        if tracker_check_timer <= 0.0 then
+            tracker_check_timer = 1.0
+            for rec_id, handle in pairs(live_vehicles) do
+                if handle ~= nil and entity_exists(handle) then
+                    local rec = nil
+                    for _, item in ipairs(ledger.vehicles) do
+                        if item.id == rec_id then
+                            rec = item
+                            break
+                        end
+                    end
+                    strip_vehicle_tracker(handle, (if rec ~= nil then rec.label else tostring(rec_id)))
+                end
+            end
+            local ped_now = get_player_ped()
+            local current_veh = get_player_vehicle(ped_now)
+            if current_veh ~= nil and entity_exists(current_veh) then
+                local okm, model32 = pcall(vise.native.call, "ENTITY::GET_ENTITY_MODEL", "h->u32", current_veh)
+                if okm and type(model32) == "number" then
+                    local m32 = tonumber(model32)
+                    for _, rec in ipairs(ledger.vehicles) do
+                        if hash_low32(rec.hash) == m32 then
+                            strip_vehicle_tracker(current_veh, rec.label)
+                            break
+                        end
+                    end
+                end
+            end
+        end
+        input_timer -= step
+        if input_timer <= 0.0 then
+            input_timer = 1.0
+            if type(vise.input) == "table" and type(vise.input.pad_type) == "function" then
+                local ok_pad, kind = pcall(vise.input.pad_type)
+                if ok_pad and type(kind) == "string" then
+                    pad_kind = kind
+                end
+            end
+        end
+        balance_timer -= step
+        if balance_timer <= 0.0 then
+            balance_timer = 2.0
+            if refresh_balances() and active_app ~= nil and apps[active_app] ~= nil and apps[active_app].visible then
+                local screen = views[active_app].screen
+                if screen == "main" then
+                    rebuild_rows(active_app)
+                end
+            end
+        end
+    end
+
+    drain_phone_calls()
+    flush_pending_save(step)
+end)
+
+
+vise.on_unload(function(reason)
+    if active_app ~= nil and apps[active_app] ~= nil then
+        apps[active_app].visible = false
+    end
+    active_app = nil
+    if door_runtime.prompt ~= nil then
+        pcall(door_runtime.prompt.remove, door_runtime.prompt)
+        door_runtime.prompt = nil
+        door_runtime.prompt_text = nil
+    end
+    if reason ~= "shutdown" then
+        pcall(cleanup_map_layer)
+    end
+    if law_override_active and vise.native.available() then
+        local ped = get_player_ped()
+        if ped ~= nil then
+            apply_airport_law_suppression(ped, false)
+        end
+    end
+    law_override_active = false
+    if spawn_job ~= nil and spawn_job.hash ~= nil then
+        pcall(vise.native.call, "STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", spawn_job.hash)
+    end
+    spawn_job = nil
+    if pending_save then
+        local payload = encode_ledger()
+        if save_mode == "save" and save_generation ~= nil and type(vise.gameui) == "table" and type(vise.gameui.save_set) == "function" then
+            pcall(vise.gameui.save_set, SAVE_NAME, save_generation, payload)
+        elseif save_mode == "storage" then
+            pcall(vise.storage.set, "ledger", payload)
+        end
+    end
+    if type(reason) == "string" then
+        vise.log("leonida_registry: unloaded (" .. reason .. ")")
+    end
+end)
+
+vise.log("leonida_registry: ready (Wing It + Berth Control via phone-kit)")

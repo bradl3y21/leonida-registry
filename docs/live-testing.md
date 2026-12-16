@@ -1,0 +1,167 @@
+# Leonida Registry — live testing checklist
+
+Installed for live testing in the isolated **BOOTLEG** install:
+
+- Runner: `%LOCALAPPDATA%\Project-Kovak\bootleg.exe` (BOOTLEG v0.9.0 runtime)
+- VISE: v0.6.2 runtime beside `bootleg.exe` (`xinput1_4.dll`, `vise_core.dll`, `ViceHook.dll`, `profiles/`, `plugins/`, `scripts/lib/`)
+- Config: `Project-Kovak\vise.ini` with `enable_overlay = true`, `enable_luau_watch = true` (the apps themselves do **not** use the overlay; they draw on the handset through phone-kit's render target swap)
+- Mod: `Project-Kovak\scripts\leonida_registry.luau` + `scripts\leonida_registry\map\`
+- phone-kit v0.3.0 (vendored): `Project-Kovak\scripts\phone_kit_runtime.luau`, `scripts\phone_kit\` (SDK, `apps\wing-it`, `apps\berth-control`, `leonida_registry\` web assets), `plugins\phone-kit.asi`, `plugins\PhoneKit\phone-kit-host.exe`
+- Save backups (BOOTLEG isolated saves only; official VODKA saves untouched):
+  - `%LOCALAPPDATA%\Project-Kovak-save-backups\20261216-075003-before-testing\saves` — clean progress snapshot before price lowering / further testing (14 files, SHA-256 manifest). Restore helper (game closed): `...\Project-Kovak-save-backups\restore-saves.ps1`
+  - `%LOCALAPPDATA%\Project-Kovak-backup-pre-vise-leonida-202612160705\` — pre-VISE-install backup
+
+## Latest fixes verified (2026-12-16 ~21:00 UTC): all six VCIA perimeter boom gates auto-open and hold open
+
+- **Correction from user:** all six airport gates have **boom arms**, not regular fence/pedestrian gates. The earlier five-gate implementation opened the fence/pedestrian gate door models and missed the near-hangar **Customs / Border Control checkpoint** at `(-2394, -125)` entirely; the previously stored "gate leaf" IDs for Southwest/South/East and North Hangar have been replaced by the boom-arm IDs for all six gates.
+- **Boom arm identification:** `MISC::GET_MODEL_DIMENSIONS` proved boom-arm model `0x42F0ADC2C85035DA` is `5.15 × 0.39 × 1.01 m`; the North Hangar gate variant `0x3807750FB8B315AD` has the same `5.15 × 0.38 × 1.01 m` dimensions. Both are in the world-door registry (2 arms at Hangar/Customs, 3 at North Hangar, 3 at West, 3 at Southwest, 3 at South, 4 at East).
+- **Hangar / Customs locked arms:** probe50/68/73 found the two boom arms `0xE6E2F0A81B8EC6B7` and `0x47A65C1A0FEEA420` start locked (`0x1836001`). Calling `_REQUEST_SET_DOOR_FLAGS` and `_SET_DOOR_OPEN_RATIO` in the same tick did not raise them (probe71/72 ratio stayed `0.00`). Sending the unlock request `_REQUEST_SET_DOOR_FLAGS(id, true, 1, 0, 0)`, waiting ~1.5 s for the door record to rebuild (probe73), then calling `_SET_DOOR_OPEN_RATIO(id, 1.0, false, 2)` drove both arms to `1.00` (EA `0x3BFD`, target `0x3C00`, mode 2). `update_vcia_gates` now uses that staged unlock → wait 1.5 s → set-ratio sequence and retries until arms move.
+- **Auto-close discovered:** probe75/76 showed the game releases a raised boom arm a few seconds later even while the player stays at the gate: the door record's target `+0xEE` resets `3C00 → 0000` and drive mode `+0x100` flips `2 → 0`, letting the arm fall closed sequentially (North Hangar all `1.00` at t=8–10 s, then `1.00,0.03,0.00` by t=14 s and all `0.00` by t=24 s). The mod logged no close and still had the gate marked open.
+- **Hold-open fix:** while a gate is open and VCIA is owned (and within the 55 m close hysteresis), `update_vcia_gates` now re-asserts `_SET_DOOR_OPEN_RATIO(id, 1.0, false, 2)` on every 0.5 s control tick. Probe77 (periodic re-assert every 0.5 s at North Hangar for 26 s) kept all three arms at `1.00` throughout; without hold-open they dropped by t=14 s.
+- **Final baked boom arm IDs in `AIRPORTS.vcia.gates`:** Hangar/Customs `(-2394, -125)`: `0xE6E2F0A81B8EC6B7`, `0x47A65C1A0FEEA420`; North Hangar `(-2776, -103)`: `0xC8A1D5EBE4D002AA`, `0x4CE563EC72C8E4A4`, `0xE89FD4358035BE1B`; West `(-3623, -104)`: `0x954CAB2CB74F5221`, `0xFB08571AAB491484`, `0x51B5AA7B50A1F700`; Southwest `(-3295, -1033)`: `0x248D52BA7D426F7F`, `0x4EF638854082B003`, `0xB40B577CB24BFCE2`; South `(-2665, -1351)`: `0x54616AA8337D4F33`, `0x07D4540875AD1B3C`, `0x0DD444811B7E7FBD`; East `(-1898, -1554)`: `0x70A0FC1E4C9A10B0`, `0x1D1AC251D89ADF59`, `0x7BD67B68C5F664F9`, `0x86E42540870D276A`.
+- **Live verified (probe78):** final script held each of the six gates for 12 s; every boom arm read `1.00` (Hangar/Customs `1.00 1.00`; North Hangar, West, Southwest, South `1.00 1.00 1.00`; East `1.00 1.00 1.00 1.00`), each transition logged `opening/closing airport gate (<name>)` once, and after teleporting away East's four arms read `0.00 0.00 0.00 0.00`. Earlier probe68 daylight scripted-camera capture at Hangar/Customs showed the red/white arm raised vertically at ratio 1.0 and horizontal across the lane at ratio 0.0; visual re-check probe81 at North Hangar (daylight scripted camera, no probe door calls) captured the red/white striped boom arm standing vertically raised while the mod held the gate open.
+
+## Latest fixes verified (2026-12-16 ~20:00 UTC): gate auto-open + radio/wanted departure fixes
+
+- **Gate coordinates from gtabase map:** user supplied five perimeter gate coordinates around VCIA: North Hangar `(-2776, -103)`, West `(-3623, -104)`, Southwest `(-3295, -1033)`, South `(-2665, -1351)`, East `(-1898, -1554)`. All five were validated live by probe47/48 (teleporting to each coordinate loaded gate doors there; `OBJECT::_GET_DOOR_OPEN_RATIO` moved to ~1.0 on all leaves with `_SET_DOOR_OPEN_RATIO(id, 1.0, false, 2)` and back to ~0.0 with `0.0`).
+- **Baked gate leaves (18 world-door IDs) in `AIRPORTS.vcia.gates`:** North Hangar `0xC8A1D5EBE4D002AA`, `0x4CE563EC72C8E4A4`, `0xE89FD4358035BE1B` (model `0x3807750FB8B315AD`); West `0x954CAB2CB74F5221`, `0xFB08571AAB491484`, `0x51B5AA7B50A1F700`; Southwest `0x74F9C1C2C88D5649`, `0x6A425501C82369E7`, `0xEC8A77AA954EF1B5`; South `0xC1CADF3319FFF1A8`, `0xAC4972B2FE08F4E2`, `0x693219B5D276CD72`; East `0xDA4B93C28FCBC476`, `0x341569E3ADB8466C`, `0xF9CFCE59F82413F6`, `0xA923489DCCE0B3F2`, `0xBB8C03B4F7F8C8FF`, `0xD63C267B5B25A7B7` (6 leaves, 0.98–1.00 after 3 s). Gates auto-open within 35 m of their gate coordinate and auto-close beyond 55 m while VCIA is owned; no registry scanning is involved.
+- **VCIA access radius widened to 1800 m** so all five gates (the east gate is ~1567 m from Hangar 2) are inside the owned airport perimeter. Probe49 started inside with `wanted=0 maxwanted=0` and logged `opening/closing airport gate (...)` for every gate; all gate ratios reached `0.98–1.00` automatically.
+- **Radio chatter + 4-star departure fixes added:** extra LAW suppression (`_SUPPRESS_LAW_DETECTION_FOR_PED`, `_SUPPRESS_WITNESS_REPORTS_FOR_PED`, `_SUPPRESS_WITNESSES_FOR_PED`), `PLAYER::SET_MAX_WANTED_LEVEL(0)` while protected (saved/restored), `AUDIO::_SET_AMBIENT_POLICE_REPORTS_DISABLED`, and departure protection that keeps suppression active while in an owned aircraft (model matched against the ledger) plus a 15 s grace after exiting it (10 s after leaving the airport otherwise). `CLEAR_PLAYER_WANTED_LEVEL` still runs every 0.2 s while protected. No script errors in probe49; game ~30 fps.
+
+## Latest fixes verified (2026-12-16 ~19:00 UTC): owned airport workers/security non-hostile
+
+- **Problem:** user still got harassed by airport security (including at the airport gates) and by the workers inside owned Autograph Aviation Hangar 2. Existing law suppression only stopped police/trespass wanted, not private/ambient peds targeting the player.
+- **Global peacekeeper flag:** `apply_airport_law_suppression` now also toggles `PLAYER::SET_EVERYONE_IGNORE_PLAYER(ped, on)` (the VISE Peacekeeper "Everyone Friendly" native, `h,b->`) on entering/leaving an owned airport perimeter, alongside the existing `SET_POLICE_IGNORE_PLAYER` + LAW ignore/suppression flags. This covers airport gates, terminal, apron, security and workers while inside the owned perimeter.
+- **Targeted nearby-ped pacifier:** every 0.5 s inside an owned airport, `PED::GET_PED_NEARBY_PEDS` (RAGE 9 managed scrArray, count at array header `+0x08`, capacity high half `+0x0C`, element size `+0x10`, 16-byte handles at array `+0x28`) is read and each nearby non-player ped is pacified once per entry: relationship groups set to `RESPECT` (1) toward each other when valid (`SET_RELATIONSHIP_BETWEEN_GROUPS`), `SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(ped, true)`, GTA VI 1.0.2.1 config flags 16/17/25 true, 33 false, 45/50 true, and combat attributes 7/8/13/16/22/23 false. If a nearby ped is still `IS_PED_IN_COMBAT(ped, playerPed)`, its task is cleared (`TASK::CLEAR_PED_TASKS`). Peds are never deleted or moved.
+- **Live verified:** probe42 teleported to the terminal, fake gate point, and inside Hangar 2 at `(-2481, -64, 4.9)`. Found **6 Hangar 2 workers** (3 on the upstairs balcony around `(-2476,-53,11.6)`..`(-2484,-50,12.2)` and 3 on the floor `(-2439,-60,4.3)`..`(-2432,-97,4.1)`). Mod logged `owned airport staff/security set non-hostile (2 peds near VCIA)` as workers streamed in; probe confirmed all 6 had config flag 25 (`DisableMelee`) set true and `IS_PED_IN_COMBAT` false. Game ran ~40 fps during the probe; no script errors. Log line on entry is now `entered owned airport perimeter (vcia); airport staff/security non-hostile`.
+
+## Latest fixes verified (2026-12-16 ~18:00 UTC): lag fixed + manual hangar doors
+
+- **Lag root cause found and removed:** `scan_hangar_doors_for` (walking the world-door registry in Luau: 128 group reads + ~1,250 record reads via checked `vise.memory.read`) benchmarked at **~1,290 ms per scan** in probe37. With the mod rescanning every 1.5 s near VCIA it stalled the game script thread continuously, matching the 1–5 fps drop and the user's report ("near the hangar the game starts lagging").
+- **Baked door ids:** VCIA Hangar 2 now carries `known_doors` for its two leaves (`0xF6DA479C8B82E752` / `0x22E263DD3051D112`) in the venue table, so no registry walk runs during play at VCIA. Probe38 after the fix: **48.5 fps** at the airport-center save spot, **39.2 fps** at the Hangar 2 helipad (before: 5–10 fps), **44.7 fps** at the 280 m ring. Log now says `hangar scan near VCIA: 2 door(s) found (known building doors)`.
+- **Swing-safe setter:** the mod no longer re-issues `_SET_DOOR_OPEN_RATIO` while a door's ratio is changing (that reset the heavy leaf physics every retry, so the left leaf never finished opening). It waits 1.5 s after the unlock request before the first ratio call and only retries if the ratio has been stationary for 6 s.
+- **Manual doors (default Closed):** Wing It's property screen now offers **Hangar doors: Closed / Open** (manual). Default is Closed: being near the hangar no longer opens anything until you ask. **In-world prompt:** standing at Hangar 2's green doors shows the native game prompt **`F  OPEN HANGAR DOOR`** / **`F  CLOSE HANGAR DOOR`**; pressing F toggles the door mode and logs `opening/closing hangar doors at VCIA`. Confirmed live: prompt rendered in-game over the Hangar 2 doors and user pressed F to open the door. The prompt is created only while VCIA is owned and is removed on unload.
+
+## Latest fixes verified (2026-12-16 ~09:00–09:45 UTC): real VCIA hangar + doors
+
+- **Owned VCIA hangar mapped to the real building:** `vcia` now anchors to **Autograph Aviation Hangar 2** (the large green-door hangar on the west ramp, `(-2493.35, -106.85, 4.5)`), not the old airport-center spot. Property blip / Set GPS waypoint use the building; the property screen shows `Autograph Aviation Hangar 2`.
+- **Helipad + apron spawns:** the yellow helipad ring directly in front of Hangar 2 was measured from a live scripted-camera capture as `(-2501.6, -136.2, 4.5)` (ring diameter ~12.5 m). `CALIBRATED_SLOTS.vcia` now uses the helipad as slot 1 for helicopters and three open-apron slots for planes (`helipad = true` shifts fixed-wing aircraft off the pad). Owned/stored aircraft blips and retrieval waypoints use those slots.
+- **Hangar door discovery fixed:** resolved the relocated game image base (`0x7FFB36F00000` live) from a HUD localized-text pointer, switched the door-model table from wrong 32-bit JOAAT keys to the real 64-bit MM3-64 model hashes (`prop_am_door_hangar_04a_l` `0x0B9A2CBB6BDA8AE3`, `..._r` `0xDF673116CE4CCA2D`), and used packed sector-local door coordinates. VCIA scans a 65 m door radius around Hangar 2.
+- **Hangar 2 doors live-confirmed:** autograph Hangar 2 pair IDs `0xF6DA479C8B82E752` (left) and `0x22E263DD3051D112` (right). Initial flags `0x01000001`; `_REQUEST_SET_DOOR_FLAGS(id, true, 1, 0, 0)` cleared them to `0x01000000`, then `_SET_DOOR_OPEN_RATIO(id, 1.0, false, 2)` drove both to `1.000` and the doors visibly opened with the hangar interior exposed (live scripted-camera capture); `0.0` closed them again. The mod no longer skips `0x01000001`; smoke log shows `hangar scan near VCIA: 2 door(s) found` → `opening hangar doors at VCIA` and raw records showed both doors `target=3C00 (1.0), mode=2`.
+- **Leave-close guard:** in Auto/Closed mode, if you leave the apron quickly/teleport away, the mod now sends one close target for any door still aimed open.
+- **Startup smoke:** VISE 5/5 plugins, phone-kit 0.3.0 loaded, both home tiles, `leonida_registry: ready`, story-save ledger loaded, owned VCIA airport access active, map blips ready, no script errors; game stopped and player position restored to the original save spot.
+
+## Earlier fixes verified (2026-12-16 ~08:15–08:27 UTC)
+
+- **Automatic venue coordinates:** an in-game calibration scan auto-resolved every marina boat berth (deep water) and every airport aircraft slot (flat dry apron/runway), now baked into `CALIBRATED_SLOTS` in `scripts/leonida_registry.luau`; dynamic scan code remains as fallback for custom venues.
+- **Spawn finder:** `VEHICLE::GET_CLOSEST_VEHICLE` did not reliably find boats in 1.0.2.1; replaced with the VISE cookbook ItemSet path (`CREATE_ITEMSET` → `_GET_ENTITIES_NEAR_POINT` → `GET_INDEXED_ITEM_IN_ITEMSET` → `_GET_VEHICLE_FROM_INDEXED_ITEM` → model hash check). Probe confirmed the created Shasa was found via ItemSet.
+- **Active limits:** max 2 active aircraft + 2 active boats, max 1 per venue; oldest non-occupied active vehicle is auto-returned to storage, player-occupied vehicles are never despawned. See README.
+- **Final startup smoke:** VISE loaded 5/5 plugins, phone-kit 0.3.0 loaded, both home tiles landed, `leonida_registry: ready`, story-save ledger loaded, `map blips ready` (using baked slots for owned Brian's + Shasa), no errors; game stopped cleanly.
+
+## Earlier live smoke (2026-12-16 ~07:29–07:30 UTC)
+
+- VISE loaded **5/5 plugins** (`phone-kit.asi`, `vise-luau`, `vise-menu`, `vise-mnk`, `vise-vfs`); phone-kit plugin logged `plugin ready (keyboard on)` and started `plugins\PhoneKit\phone-kit-host.exe` on first app open.
+- `[phone-kit] 0.3.0 loaded`; both tiles landed on the home grid (`[phone-kit] app berth-control on the home screen`, `[phone-kit] app wing-it on the home screen`).
+- `leonida_registry: ready (Wing It + Berth Control via phone-kit)`; story-save ledger loaded; map blips ready.
+- **Berth Control was opened live from its tile**: host logged `opened berth-control`, the page's `registry.open` call reached Luau (`leonida_registry: opened marine (berth-control)`), and frames `f1..f5` (690 × 1206) were loaded into the handset render target. Live frame `f5` showed real balances ($101,282 bank / $11,499 cash), `8:55 pm` clock, catalogue rows with photos, and the single-row highlight moved down three rows. No page, script or runtime errors.
+- The smoke script auto-stopped BOOTLEG after its settle window; the log is saved as `logs\live-phonekit-smoke.log` and the previous log as `logs\vise.pre-phonekit-20261216-072954.log`.
+
+Live play confirmed both Wing It and Berth Control open on the handset. First visual feedback fixes applied afterwards (game closed during sync):
+
+- **Square top corners** — the handset screen is square-cornered; the header PNGs had rounded transparent corners that showed paper wedges at the top. Both header arts were regenerated opaque/square with calmer gradients.
+- **Lower glare / less washed-out white** — paper and cards are now soft warm/cool greys instead of near-white/pure white; brand fills, prices and accent text are muted; photos are dimmed 12% and slightly desaturated.
+
+- **Row selection fix** — clicking/selecting a vehicle, hangar or berth opened/acted on the row above it: the page sent a 0-based DOM row index to 1-based Luau rows. `app.js` now sends `data-row + 1` for activation and chooser left/right (all selectable rows).
+- **Testing prices** — all vehicle/venue prices scaled to 2% of list (rounded to $50; vehicles min $250, venues min $1,000) and registration fees min $100 (unlisted $150 boat / $300 heli / $500 plane) so every flow is affordable on the ~$112k test balance. Set `TEST_PRICE_SCALE = 1.0` etc. to restore full prices.
+
+Still to verify in normal play after the visual pass: Wing It/ Berth Control screens and choosers, buying/registering/retrieving/selling, map blips, hangar door scan/open/close, airport access, save reload.
+
+## Fast iteration while testing
+
+VISE hot-reloads top-level `.luau` scripts in `Project-Kovak\scripts`. After editing source in this project, sync it into the live install:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\sync-live.ps1
+```
+
+While BOOTLEG is running the script only copies scripts/scripts assets (no plugin/host swap). `phone_kit_runtime.luau` hot reloads; app pages are read from `scripts\phone_kit\apps\` each time an app opens, so `index.html`/`app.js`/`app.css` edits are picked up on the next open. Close the game before syncing a changed `phone-kit.asi` or host.
+
+Logs to watch:
+
+- `Project-Kovak\vise.log` — VISE, plugins, phone-kit runtime (`[phone-kit] ...`), and mod (`leonida_registry: ...`) lines.
+- `Project-Kovak\phone_kit_host.log` (or `Project-Kovak\logs\phone_kit_host.log`) — WebView2 host log (app scan, open, page errors, calls).
+- `Project-Kovak\logs\play.log` — BOOTLEG runtime log.
+
+## Launch
+
+Use the desktop shortcut **Grand Theft Auto VI (BOOTLEG)** or run `Project-Kovak\launch-bootleg.cmd`.
+
+Expected `vise.log` startup lines with phone-kit installed:
+
+- `[phone-kit] 0.3.0 loaded` (from `phone_kit_runtime.luau`)
+- `[phone-kit] app berth-control on the home screen` and `[phone-kit] app wing-it on the home screen` (once the host answers the runtime's hello; the host starts when script ticking begins / on first open)
+- `leonida_registry: ready (Wing It + Berth Control via phone-kit)`
+- `leonida_registry: loaded story-save ledger`
+- `leonida_registry: map blips ready ...`
+
+The two tiles are added by phone-kit (`pk_wing-it`, `pk_berth-control`) with icons from `scripts\phone_kit\apps\*\icon.png`.
+
+## Checklist
+
+1. **Phone tiles**
+   - Open the phone (D-pad Up on pad; keyboard mapping `DpadUp = Up` if using VISE MnK).
+   - On the home grid check for **Wing It** and **Berth Control** tiles with their round icons.
+   - Open each app from its tile.
+
+2. **On the handset screen (not an overlay)**
+   - The app must appear **on the phone's own screen in the player's hand**, replacing the home grid while open — no panel floating beside the phone.
+   - `vise.log` should show `[phone-kit] opened wing-it` / `opened berth-control`; the host log shows `opened wing-it`, frame lines only when the page changes.
+   - `vise.log` must **not** show `VISE overlay is unavailable` or old `phone UI drawing ...` lines; the old overlay renderer is gone.
+
+3. **App UI / photos / controls**
+   - Check header art, status-bar clock (`2:32 pm` style), balance card, thumbnails on My aircraft/boats, Buy aircraft/boats and venues, and the hero photo card on order / buy property / vehicle detail / sell / property screens.
+   - **D-pad / arrows**: highlight moves row to row, skipping headers/balance/notes/photos/info; list scrolls to keep the highlight visible.
+   - **A / Enter**: activates the highlighted row.
+   - **Left / Right** on a chooser (`Hangar`, `Hangar doors`, `Home hangar/berth`): value changes and the row stays highlighted.
+   - **B / Backspace**: on an inner screen goes back one screen to the app main screen; on the main screen closes the app back to the phone home grid.
+   - Footer key caps match the active device (`ENTER/BKSP`, `A/B`, `X/O`).
+   - If an app page fails to answer, it shows `Leonida Registry is not responding.` — check `phone_kit_host.log` and `vise.log` for the `registry.*` call error.
+
+4. **Buying and owning**
+   - Buy a hangar (testing price: Wild Hog Airfield `$3.6k`, or VCIA `$13k`) and a berth (Brian's Marina `$2.4k`). All list prices and fees are scaled to 2% for testing (`TEST_PRICE_SCALE = 0.02` in the script); full list prices are kept as `list_price`.
+   - Venue anchors are automatic: marinas scan for deep water (depth >= 1.2 m) near the POI; airports scan for a flat dry apron (normal.z >= 0.92 with flat neighbours). The berth/hangar blip, stored-vehicle blip and retrieval waypoint all use the resolved slot, not the street POI.
+   - **Active limits**: max 2 active aircraft + 2 active boats, and max 1 active per venue. Retrieving a second vehicle at the same venue (or over the cap) returns the previous active non-occupied vehicle to storage automatically. A vehicle you are sitting in is not despawned; the mod refuses and shows a notice instead.
+   - Buy an aircraft/boat or register the current one; check it appears in My aircraft/boats with a photo.
+   - Retrieve it: it should appear at the venue's resolved water/apron slot (for Brian's, the open-water berth about 105 m north-west of the street POI at `-2616.2, -5847.9`, water depth 2.2 m) and set a GPS waypoint on it; a `Retrieved ...` notice appears in the app when the spawn job finishes (the finder uses a fresh ItemSet near the spawn point and filters by model hash).
+   - Sell it (50% refund) and confirm balance updates.
+
+5. **Map blips**
+   - Open pause map / radar: owned hangar shows a pink hangar tile; owned berth a periwinkle anchor tile; owned aircraft/helicopter/boat their plane/heli/boat tiles.
+   - Live spawned vehicles move with the vehicle; stored vehicles sit near their home venue.
+   - They should appear under the game's Safehouses filter like garages. Labels should read e.g. `VCIA Hangar`, `Lapwing Mallard`.
+
+6. **Hangar doors**
+   - Drive/fly to an owned airport hangar (VCIA = Autograph Aviation Hangar 2 on the west ramp; look for the green `HANGAR 2` sign and yellow helipad ring). Doors are **manual and default Closed** — approaching the hangar must NOT open them and must NOT lag the game.
+   - Watch `vise.log` for `hangar scan near VCIA: 2 door(s) found (known building doors)` and `hangar door 0xF6DA479C8B82E752 (prop_am_door_hangar_04a_l) near VCIA` / `...0x22E263DD3051D112 (prop_am_door_hangar_04a_r)...`. No repeated registry scans should appear after this.
+   - Walk up to the green doors: the native prompt **`F OPEN HANGAR DOOR`** appears; press F to open, wait for the leaves to swing, and press F again (text becomes `F CLOSE HANGAR DOOR`) to close. Watch for `opening hangar doors at VCIA` / `closing hangar doors at VCIA`.
+   - Open Wing It -> owned VCIA property -> **Hangar doors: Closed / Open**: changing to Open should open the doors even from a distance; Closed should shut them and shut any door left open after leaving.
+   - Confirm normal frame rate near the hangar (previously 1–5 fps from repeated 1.3 s registry scans; expected normal airport fps).
+   - Open the owned hangar row in Wing It → property screen → **Hangar doors** (left/right changes it):
+     - `Closed` holds them shut; `Open` holds them open; `Auto` opens near and closes on leaving.
+   - If no doors open, note the log lines (`hangar doors unavailable (game image base not resolved)` means base resolution failed; wrong registry/object offsets would show `0 door(s) found`). This is the most likely area needing live calibration.
+
+7. **Airport access & persistence**
+   - Inside an owned airport, airport trespass police response should stay suppressed and any wanted stars raised while crossing the perimeter should clear within ~0.2 s; leaving restores normal law response. Watch `vise.log` for `entered owned airport perimeter (<venue>)` and `cleared trespass wanted level inside owned airport (<venue>)`.
+   - **Aircraft/boat tracker removal:** retrieve or register an aircraft/boat and check `vise.log` for `tracker strip <name> slot before=... after=0`. Flying/driving an owned aircraft/boat should no longer set wanted stars; if `after` is still non-zero, note it for the tracker-free-preset fallback.
+   - Save/reload and check owned property/vehicles and blips reload from the story save.
+
+## Logs
+
+- `Project-Kovak\vise.log` — VISE, plugin, phone-kit runtime, and mod `vise.log(...)` lines.
+- `Project-Kovak\phone_kit_host.log` — phone-kit web host (WebView2) log.
+- `Project-Kovak\logs\play.log` — BOOTLEG runtime log.
+- Do not edit installed plugin/host files while the game is running.
+
+## Rollback
+
+Close the game, then remove `vise.ini`, `vise_core.dll`, `ViceHook.dll`, `xinput1_4.dll`, `profiles\`, `plugins\` (including `phone-kit.asi` and `PhoneKit\`), `scripts\lib\`, `scripts\leonida_registry.luau`, `scripts\leonida_registry\`, `scripts\phone_kit_runtime.luau`, `scripts\phone_kit\`, and restore saves from the backup folder above if needed. Settings (`data\7952987A\settings.ini`, hash `816498094774894743C0FC003A70EAEA4A0CAE2160A21B532A4FFF86723CAC3C`), bindings (`Sprint = none`), and launch scripts were left untouched.

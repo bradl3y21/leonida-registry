@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leonida Registry — Wing It &amp; Berth Control phone apps</title>
+<style>
+  @font-face { font-family: "Barlow"; src: url("../scripts/phone_kit/leonida_registry/fonts/Barlow-Medium.ttf"); font-weight: 500; }
+  @font-face { font-family: "Barlow"; src: url("../scripts/phone_kit/leonida_registry/fonts/Barlow-SemiBold.ttf"); font-weight: 600; }
+  @font-face { font-family: "Barlow"; src: url("../scripts/phone_kit/leonida_registry/fonts/Barlow-Bold.ttf"); font-weight: 700; }
+  @font-face { font-family: "Barlow"; src: url("../scripts/phone_kit/leonida_registry/fonts/Barlow-ExtraBold.ttf"); font-weight: 800; }
+  @font-face { font-family: "Barlow Condensed"; src: url("../scripts/phone_kit/leonida_registry/fonts/BarlowCondensed-Bold.ttf"); font-weight: 700; }
+
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: #101215; color: #f4f2ee; font-family: "Barlow", "Segoe UI", system-ui, sans-serif; }
+  body {
+    background:
+      radial-gradient(900px 520px at 14% 6%, rgba(255, 104, 77, 0.18), transparent 60%),
+      radial-gradient(900px 560px at 88% 12%, rgba(10, 173, 167, 0.20), transparent 62%),
+      radial-gradient(700px 500px at 50% 100%, rgba(255, 61, 134, 0.08), transparent 65%),
+      linear-gradient(165deg, #18161a 0%, #101215 52%, #111518 100%);
+  }
+  .page { max-width: 1060px; margin: 0 auto; padding: 26px 24px 30px; }
+  .showcase-head { display: flex; align-items: end; justify-content: space-between; gap: 20px; margin: 0 0 20px 4px; }
+  .showcase-head h1 { margin: 0; font-size: 21px; letter-spacing: 0.1px; font-weight: 700; }
+  .showcase-head p { margin: 4px 0 0; color: #a7aab2; font-size: 12px; max-width: 660px; line-height: 1.45; }
+  .badge { border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.06); color: #e9e7e2; border-radius: 999px; padding: 5px 11px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+
+  .phones { display: flex; flex-wrap: wrap; justify-content: center; gap: 34px; align-items: flex-start; }
+  .phone-wrap { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .phone-label { font-size: 10.5px; letter-spacing: 0.16em; text-transform: uppercase; color: #9fa3ac; font-weight: 600; }
+  .phone {
+    width: 384px;
+    padding: 36px 24px 44px;
+    border-radius: 46px;
+    background: linear-gradient(150deg, #fafaf7 0%, #dedfdd 42%, #c6c9cc 70%, #ecece9 100%);
+    border: 1px solid #aeb1b4;
+    box-shadow: 0 28px 60px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255,255,255,0.9), inset 0 -2px 4px rgba(0,0,0,0.12);
+    position: relative;
+  }
+  .phone::before {
+    content: ""; position: absolute; top: 17px; left: 50%; transform: translateX(-50%);
+    width: 58px; height: 7px; border-radius: 999px; background: #2b2e33;
+  }
+  .phone::after {
+    content: ""; position: absolute; bottom: 22px; left: 50%; transform: translateX(-50%);
+    width: 12px; height: 12px; border-radius: 50%; background: radial-gradient(circle at 38% 34%, #4b4f55, #202327 70%);
+  }
+
+  .screen {
+    width: 336px; height: 524px; border-radius: 16px; overflow: hidden; position: relative;
+    background: var(--paper); color: var(--ink);
+    box-shadow: 0 0 0 3px #0d1014, 0 0 0 4px rgba(255,255,255,0.35);
+    font-family: "Barlow", sans-serif;
+  }
+  .screen.wing {
+    --paper: #D6D1CA; --card: #E6E1DA; --ink: #1A2230; --muted: #5A6474;
+    --brand: #B95A45; --brand-fill: #A94432; --accent-text: #8F3728; --price: #96392B;
+    --line: #C5BCB2; --soft: #D3C7BC; --soft-edge: #BFAEA0; --footer-bg: #1D2533;
+  }
+  .screen.berth {
+    --paper: #CCD7D5; --card: #DDE6E4; --ink: #102930; --muted: #456166;
+    --brand: #2C8783; --brand-fill: #1E716E; --accent-text: #175F5D; --price: #9C2E5A;
+    --line: #B6C7C5; --soft: #C2D2CF; --soft-edge: #ABC0BD; --footer-bg: #152E36;
+  }
+
+  .appheader { position: absolute; top: 0; left: 0; right: 0; height: 88px; background-size: 100% 100%; background-repeat: no-repeat; color: #fff; }
+  .appheader.wing { background-image: url("../scripts/phone_kit/leonida_registry/art/wingit-header.png"); }
+  .appheader.berth { background-image: url("../scripts/phone_kit/leonida_registry/art/berthcontrol-header.png"); }
+  .statusbar { position: absolute; top: 0; left: 0; right: 0; height: 22px; display: flex; align-items: center; justify-content: space-between; padding: 0 13px; font-weight: 600; font-size: 10.5px; line-height: 1; }
+  .statusbar .left { opacity: 0.96; }
+  .status-right { display: flex; align-items: center; gap: 7px; margin-right: 1px; }
+  .bars { display: flex; align-items: flex-end; gap: 1.5px; height: 10px; }
+  .bars i { display: block; width: 2.5px; border-radius: 1px; background: #fff; opacity: 0.88; }
+  .bars i:nth-child(1) { height: 3px; }
+  .bars i:nth-child(2) { height: 5px; }
+  .bars i:nth-child(3) { height: 7px; }
+  .bars i:nth-child(4) { height: 9px; }
+  .battery { width: 17px; height: 9px; border: 1px solid rgba(255,255,255,0.9); border-radius: 2px; padding: 1px; position: relative; }
+  .battery::after { content: ""; position: absolute; right: -3px; top: 1.5px; width: 2px; height: 3px; background: rgba(255,255,255,0.9); border-radius: 0 1px 1px 0; }
+  .battery b { display: block; width: 68%; height: 100%; background: rgba(255,255,255,0.95); border-radius: 1px; }
+
+  .appicon { position: absolute; left: 12px; top: 30px; width: 34px; height: 34px; border-radius: 50%; }
+  .wordmark { position: absolute; left: 54px; top: 25px; font-weight: 800; font-size: 20px; line-height: 1.1; letter-spacing: -0.2px; }
+  .tagline { position: absolute; left: 55px; top: 50px; font-weight: 500; font-size: 11px; line-height: 1.2; opacity: 0.93; }
+  .rolebadge { position: absolute; right: 12px; top: 37px; height: 17px; padding: 0 7px; border-radius: 999px; background: rgba(255,255,255,0.16); border: 1px solid rgba(255,255,255,0.38); display: flex; align-items: center; font-weight: 700; font-size: 8.5px; letter-spacing: 0.4px; }
+  .header-shade { position: absolute; top: 88px; left: 0; right: 0; height: 2px; background: rgba(0,0,0,0.07); }
+
+  .body { position: absolute; top: 94px; left: 9px; right: 9px; height: 393px; overflow: hidden; }
+  .row { margin-bottom: 4px; position: relative; }
+
+  .row.header { height: 24px; display: flex; align-items: center; gap: 6px; color: var(--accent-text); font-family: "Barlow Condensed", "Barlow", sans-serif; font-weight: 700; font-size: 15px; letter-spacing: 0.25px; text-transform: uppercase; white-space: nowrap; }
+  .row.header::before { content: ""; width: 3px; height: 11px; border-radius: 1.5px; background: var(--brand-fill); flex: 0 0 3px; }
+  .row.header::after { content: ""; flex: 1 1 auto; height: 1px; background: var(--line); margin-left: 2px; margin-right: 2px; }
+
+  .row.info { height: 19px; display: flex; align-items: center; padding-left: 3px; color: var(--muted); font-weight: 500; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .row.note { height: 26px; border-radius: 8px; background: var(--soft); border: 1px solid var(--soft-edge); display: flex; align-items: center; padding: 0 10px 0 12px; color: var(--ink); font-weight: 600; font-size: 11px; white-space: nowrap; overflow: hidden; }
+  .row.note::before { content: ""; position: absolute; left: 0; top: 5px; bottom: 5px; width: 3px; border-radius: 1.5px; background: var(--brand-fill); }
+
+  .row.balance { height: 52px; border-radius: 11px; background: var(--brand-fill); color: #fff; display: flex; align-items: center; padding: 0 12px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.16); }
+  .bal-cell { display: flex; flex-direction: column; justify-content: center; gap: 2px; height: 100%; }
+  .bal-cell.bank { width: 60%; }
+  .bal-cell.cash { flex: 1; border-left: 1px solid rgba(255,255,255,0.26); padding-left: 10px; }
+  .cap { font-weight: 700; font-size: 8px; letter-spacing: 0.45px; opacity: 0.82; line-height: 1; }
+  .amt { font-weight: 700; font-size: 16px; line-height: 1.1; }
+  .amt.small { font-size: 13.5px; }
+
+  .row.photo { height: 156px; border-radius: 11px; overflow: hidden; background: var(--soft); box-shadow: inset 0 0 0 1px rgba(0,0,0,0.07); }
+  .row.photo > img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .row.photo .tag { position: absolute; left: 8px; top: 8px; height: 16px; padding: 0 7px; border-radius: 999px; background: rgba(15, 23, 36, 0.72); color: #fff; display: inline-flex; align-items: center; font-weight: 700; font-size: 8px; letter-spacing: 0.45px; }
+  .row.photo .dots { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); display: flex; gap: 5px; }
+  .row.photo .dots i { width: 3.5px; height: 3.5px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,0.24); opacity: 0.5; }
+  .row.photo .dots i:first-child { opacity: 0.96; }
+
+  .row.action { height: 34px; border-radius: 10px; background: #fff; border: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 12px; }
+  .row.action .label { color: var(--ink); font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .row.action .detail { color: var(--muted); font-weight: 500; font-size: 10.5px; white-space: nowrap; opacity: 0.95; flex-shrink: 0; }
+  .row.action .detail.money { color: var(--price); font-weight: 700; font-size: 12.5px; opacity: 1; }
+  .row.action .detail.accent { color: var(--accent-text); font-weight: 700; font-size: 12.5px; opacity: 1; }
+  .row.action .chev { color: var(--accent-text); font-weight: 700; font-size: 12.5px; opacity: 0.6; flex-shrink: 0; }
+  .row.action.has-thumb { height: 40px; justify-content: flex-start; gap: 8px; padding: 0 12px 0 6px; }
+  .row.action.has-thumb .thumb { width: 48px; height: 27px; border-radius: 5px; object-fit: cover; flex: 0 0 48px; box-shadow: 0 0 0 1px rgba(0,0,0,0.08); }
+  .row.action.has-thumb .label { flex: 1 1 auto; }
+  .row.action.has-thumb .detail,
+  .row.action.has-thumb .chev { margin-left: auto; }
+  .row.action.choice { border-color: color-mix(in srgb, var(--brand-fill) 55%, transparent); }
+  .row.action.choice .detail { color: var(--accent-text); font-weight: 700; font-size: 12.5px; opacity: 1; }
+  .row.action.selected { background: var(--brand-fill); border-color: rgba(255,255,255,0.16); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.16); }
+  .row.action.selected .label,
+  .row.action.selected .detail,
+  .row.action.selected .detail.money,
+  .row.action.selected .detail.accent,
+  .row.action.selected .chev { color: #fff; opacity: 1; }
+  .row.action.selected .thumb { box-shadow: 0 0 0 1px rgba(255,255,255,0.28); }
+
+  .scroll { position: absolute; top: 95px; right: 4px; width: 2.5px; height: 391px; border-radius: 1.5px; background: rgba(25, 34, 53, 0.10); }
+  .screen.berth .scroll { background: rgba(10, 42, 50, 0.10); }
+  .scroll b { display: block; width: 100%; border-radius: 1.5px; background: var(--brand-fill); opacity: 0.85; }
+
+  .footer { position: absolute; left: 8px; right: 8px; bottom: 6px; height: 25px; border-radius: 8px; background: var(--footer-bg); color: #fff; display: flex; align-items: center; justify-content: space-between; padding: 0 8px; }
+  .hint { display: flex; align-items: center; gap: 5px; font-weight: 600; font-size: 10.5px; line-height: 1; }
+  .hint .key { height: 15px; padding: 0 5px; border-radius: 5px; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: 8.5px; letter-spacing: 0.2px; background: rgba(255,255,255,0.94); color: var(--ink); }
+  .hint.back span.word { opacity: 0.85; }
+  .hint.back .key { background: rgba(255,255,255,0.22); color: #fff; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.32); }
+
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 22px 0 0; }
+  .toolbar button { background: rgba(255,255,255,0.05); color: #dedcd7; border: 1px solid rgba(255,255,255,0.13); border-radius: 999px; padding: 7px 12px; font: inherit; font-size: 11.5px; font-weight: 500; cursor: pointer; }
+  .toolbar button:hover { background: rgba(255,255,255,0.09); }
+  .toolbar button.active { border-color: rgba(255, 138, 118, 0.6); background: rgba(226, 70, 50, 0.26); color: white; }
+  .phone-wrap.extra { display: none; }
+  .single .phones { gap: 0; }
+  .single .phone-wrap.extra { display: none; }
+  .single .showcase-head { display: none; }
+  .single .page { padding-top: 16px; }
+  .single .phone-label { display: none; }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="showcase-head">
+    <div>
+      <h1>Leonida Registry — Wing It &amp; Berth Control</h1>
+      <p>In-world phone apps opened from the home-screen tiles. Branded consumer-app layouts modelled on GTA VI's own phone apps, with real vehicle, hangar and marina pictures in the catalogue rows and photo cards on every order, registration and detail screen.</p>
+    </div>
+    <span class="badge">VISE Luau · GTA VI 1.0.2.1</span>
+  </div>
+
+  <div class="phones">
+    <!-- WING IT MAIN -->
+    <div class="phone-wrap">
+      <div class="phone-label">Wing It — home</div>
+      <div class="phone">
+        <div class="screen wing">
+          <div class="appheader wing">
+            <div class="statusbar"><span class="left">2:32 pm</span><div class="status-right"><div class="bars"><i></i><i></i><i></i><i></i></div><div class="battery"><b></b></div></div></div>
+            <img class="appicon" src="../scripts/phone_kit/leonida_registry/icons/wingit.png" alt="">
+            <div class="wordmark">Wing It</div>
+            <div class="tagline">Just file it and fly.</div>
+            <div class="rolebadge">PILOT</div>
+          </div>
+          <div class="header-shade"></div>
+          <div class="body">
+            <div class="row balance">
+              <div class="bal-cell bank"><span class="cap">BANK</span><span class="amt">$1,350,000</span></div>
+              <div class="bal-cell cash"><span class="cap">CASH</span><span class="amt small">$10,000</span></div>
+            </div>
+            <div class="row header">Register aircraft</div>
+            <div class="row info">Current: Lapwing Mallard</div>
+            <div class="row action has-thumb selected"><img class="thumb" src="../scripts/phone_kit/leonida_registry/photos/vehicles/thumbs/mallard.jpg" alt=""><span class="label">Register current</span><span class="detail money">$15k</span></div>
+            <div class="row header">My aircraft (1)</div>
+            <div class="row action has-thumb"><img class="thumb" src="../scripts/phone_kit/leonida_registry/photos/vehicles/thumbs/mallard.jpg" alt=""><span class="label">Lapwing Mallard</span><span class="detail">Stored VCIA</span></div>
+            <div class="row header">Buy aircraft</div>
+            <div class="row action has-thumb"><img class="thumb" src="../scripts/phone_kit/leonida_registry/photos/vehicles/thumbs/dodo.jpg" alt=""><span class="label">Mammoth Dodo</span><span class="detail money">$240k</span></div>
+            <div class="row action has-thumb"><img class="thumb" src="../scripts/phone_kit/leonida_registry/photos/vehicles/thumbs/mallard.jpg" alt=""><span class="label">Lapwing Mallard</span><span class="detail accent">Owned</span></div>
+            <div class="row action has-thumb"><img class="thumb" src="../scripts/phone_kit/leonida_registry/photos/vehicles/thumbs/duster.jpg" alt=""><span class="label">Bottcher Duster</span><span class="detail money">$320k</span></div>
+          </div>
+          <div class="scroll"><b style="height: 34%;"></b></div>
+          <div class="footer">
+            <div class="hint"><span class="key">ENTER</span><span>Select</span></div>
+            <div class="hint back"><span class="key">BKSP</span><span class="word">Back</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- BERTH CONTROL MAIN -->
+    <div class="phone-wrap">
+      <div class="phone-label">Berth Control — home</div>
+      <div class="phone">
+        <div class="screen berth">
+          <div class="appheader berth">
+            <div class="statusbar"><span class="left">2:32 pm</span><div class="status-right"><div class="bars"><i></i><i></i><i></i><i></i></div><div class="battery"><b></b></div></div></div>
+            <img class="appicon" src="../scripts/phone_kit/leonida_registry/icons/berthcontrol.png" alt="">
+            <div class="wordmark">Berth Control</div>
+            <div class="tagline">No slip-ups.</div>
+            <div class="rolebadge">CAPTAIN</div>
+          </div>
+          <div class="header-shade"></div>
+          <div class="body">
+            <div class="row balance">
+              <div class="bal-cell bank"><span class="cap">BANK</span><span class="amt">$1,880,000</span></div>
+              <div class="bal-cell cash"><span class="cap">CASH</span><span class="amt small">$10,000</span></div>
+            </div>
+            <div class="row header">Register boat</div>
+            <div class="row info">Current: Jetmax</div>
+            <div class="row action has-thumb selected"><img class="thumb" src="../scripts/phone_kit/leonida_registry/photos/vehicles/thumbs/jetmax.jpg" alt=""><span class="label">Register current</span><span class="detail money">$8.2k</span></div>
+            <div class="row header">My boats (1)</div>
+            <div class="row action has-thumb"><img class="thumb" src="../scripts/phone_kit/leonida_registry/photos/vehicles/thumbs/jetmax.jpg" alt=""><span class="label">Jetmax</span><span class="detail">Stored Brian's</span></div>
+            <div class="row header">Buy boats</div>
+            <div class="row action has-thumb"><img class="thumb" src="../scripts/phone_kit/leonida_registry/photos/vehicles/thumbs/kayak.jpg" alt=""><span class="label">Crest Kayak</span><span class="detail money">$3.5k</span></div>
+            <div class="row action has-thumb"><img class="thumb" src="../scripts/phone_kit/leonida_registry/photos/vehicles/thumbs/inflatableflamingo.jpg" alt=""><span class="label">Inflatable Flamingo</span><span class="detail money">$4.5k</span></div>
+            <div class="row action has-thumb"><img class="thumb" src="../scripts/phone_kit/leonida_registry/photos/vehicles/thumbs/seashark.jpg" alt=""><span class="label">Hydroblast</span><span class="detail money">$12k</span></div>
+          </div>
+          <div class="scroll"><b style="height: 34%;"></b></div>
+          <div class="footer">
+            <div class="hint"><span class="key">ENTER</span><span>Select</span></div>
+            <div class="hint back"><span class="key">BKSP</span><span class="word">Back</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- WING IT ORDER (extra, hidden in default showcase) -->
+    <div class="phone-wrap extra" id="wing-order">
+      <div class="phone-label">Wing It — order aircraft</div>
+      <div class="phone">
+        <div class="screen wing">
+          <div class="appheader wing">
+            <div class="statusbar"><span class="left">2:32 pm</span><div class="status-right"><div class="bars"><i></i><i></i><i></i><i></i></div><div class="battery"><b></b></div></div></div>
+            <img class="appicon" src="../scripts/phone_kit/leonida_registry/icons/wingit.png" alt="">
+            <div class="wordmark">Wing It</div>
+            <div class="tagline">Just file it and fly.</div>
+            <div class="rolebadge">PILOT</div>
+          </div>
+          <div class="header-shade"></div>
+          <div class="body">
+            <div class="row photo"><img src="../scripts/phone_kit/leonida_registry/photos/vehicles/nimbus.jpg" alt=""><span class="tag">AIRCRAFT</span><div class="dots"><i></i><i></i><i></i></div></div>
+            <div class="row header">Order aircraft</div>
+            <div class="row info">Lapwing Nimbus</div>
+            <div class="row info">Price $850,000</div>
+            <div class="row action choice"><span class="label">Hangar</span><span class="detail">&lt; VCIA &gt;</span></div>
+            <div class="row info">Stored at VCIA</div>
+            <div class="row action selected"><span class="label">Confirm purchase</span><span class="detail money">$850k</span></div>
+            <div class="row action"><span class="label">Cancel</span><span class="chev">&gt;</span></div>
+          </div>
+          <div class="footer">
+            <div class="hint"><span class="key">ENTER</span><span>Select</span></div>
+            <div class="hint back"><span class="key">BKSP</span><span class="word">Back</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- WING IT HANGAR (extra) -->
+    <div class="phone-wrap extra" id="wing-hangar">
+      <div class="phone-label">Wing It — buy hangar</div>
+      <div class="phone">
+        <div class="screen wing">
+          <div class="appheader wing">
+            <div class="statusbar"><span class="left">2:32 pm</span><div class="status-right"><div class="bars"><i></i><i></i><i></i><i></i></div><div class="battery"><b></b></div></div></div>
+            <img class="appicon" src="../scripts/phone_kit/leonida_registry/icons/wingit.png" alt="">
+            <div class="wordmark">Wing It</div>
+            <div class="tagline">Just file it and fly.</div>
+            <div class="rolebadge">PILOT</div>
+          </div>
+          <div class="header-shade"></div>
+          <div class="body">
+            <div class="row photo"><img src="../scripts/phone_kit/leonida_registry/photos/venues/vcia.jpg" alt=""><span class="tag">HANGAR</span><div class="dots"><i></i><i></i><i></i></div></div>
+            <div class="row header">Buy hangar</div>
+            <div class="row info">Vice City International (VCIA)</div>
+            <div class="row info">Price $650,000</div>
+            <div class="row info">Airport access + 4 aircraft slots.</div>
+            <div class="row action selected"><span class="label">Confirm purchase</span><span class="detail money">$650k</span></div>
+            <div class="row action"><span class="label">Cancel</span><span class="chev">&gt;</span></div>
+          </div>
+          <div class="footer">
+            <div class="hint"><span class="key">ENTER</span><span>Select</span></div>
+            <div class="hint back"><span class="key">BKSP</span><span class="word">Back</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- WING IT OWNED HANGAR PROPERTY (extra) -->
+    <div class="phone-wrap extra" id="wing-property">
+      <div class="phone-label">Wing It — owned hangar</div>
+      <div class="phone">
+        <div class="screen wing">
+          <div class="appheader wing">
+            <div class="statusbar"><span class="left">2:32 pm</span><div class="status-right"><div class="bars"><i></i><i></i><i></i><i></i></div><div class="battery"><b></b></div></div></div>
+            <img class="appicon" src="../scripts/phone_kit/leonida_registry/icons/wingit.png" alt="">
+            <div class="wordmark">Wing It</div>
+            <div class="tagline">Just file it and fly.</div>
+            <div class="rolebadge">PILOT</div>
+          </div>
+          <div class="header-shade"></div>
+          <div class="body">
+            <div class="row photo"><img src="../scripts/phone_kit/leonida_registry/photos/venues/vcia.jpg" alt=""><span class="tag">HANGAR</span><div class="dots"><i></i><i></i><i></i></div></div>
+            <div class="row header">Vice City International (VCIA)</div>
+            <div class="row info">Hangar  |  1/4 aircraft stored</div>
+            <div class="row info">Airport access active on this property.</div>
+            <div class="row action choice"><span class="label">Hangar doors</span><span class="detail">&lt; Auto &gt;</span></div>
+            <div class="row info">Auto: opens when you are near</div>
+            <div class="row action"><span class="label">Set GPS waypoint</span><span class="chev">&gt;</span></div>
+            <div class="row action"><span class="label">Back</span><span class="chev">&gt;</span></div>
+          </div>
+          <div class="footer">
+            <div class="hint"><span class="key">ENTER</span><span>Select</span></div>
+            <div class="hint back"><span class="key">BKSP</span><span class="word">Back</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- BERTH CONTROL VEHICLE (extra) -->
+    <div class="phone-wrap extra" id="berth-vehicle">
+      <div class="phone-label">Berth Control — owned boat</div>
+      <div class="phone">
+        <div class="screen berth">
+          <div class="appheader berth">
+            <div class="statusbar"><span class="left">2:32 pm</span><div class="status-right"><div class="bars"><i></i><i></i><i></i><i></i></div><div class="battery"><b></b></div></div></div>
+            <img class="appicon" src="../scripts/phone_kit/leonida_registry/icons/berthcontrol.png" alt="">
+            <div class="wordmark">Berth Control</div>
+            <div class="tagline">No slip-ups.</div>
+            <div class="rolebadge">CAPTAIN</div>
+          </div>
+          <div class="header-shade"></div>
+          <div class="body">
+            <div class="row photo"><img src="../scripts/phone_kit/leonida_registry/photos/vehicles/jetmax.jpg" alt=""><span class="tag">BOAT</span><div class="dots"><i></i><i></i><i></i></div></div>
+            <div class="row note">Moved Jetmax to Brian's.</div>
+            <div class="row header">Jetmax</div>
+            <div class="row info">Boat  |  Stored: Brian's</div>
+            <div class="row action selected"><span class="label">Retrieve</span><span class="detail">Brian's</span></div>
+            <div class="row action"><span class="label">Sell (50%)</span><span class="detail money">$82.5k</span></div>
+            <div class="row action"><span class="label">Back</span><span class="chev">&gt;</span></div>
+          </div>
+          <div class="footer">
+            <div class="hint"><span class="key">ENTER</span><span>Select</span></div>
+            <div class="hint back"><span class="key">BKSP</span><span class="word">Back</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- BERTH CONTROL BERTH (extra) -->
+    <div class="phone-wrap extra" id="berth-berth">
+      <div class="phone-label">Berth Control — buy berth</div>
+      <div class="phone">
+        <div class="screen berth">
+          <div class="appheader berth">
+            <div class="statusbar"><span class="left">2:32 pm</span><div class="status-right"><div class="bars"><i></i><i></i><i></i><i></i></div><div class="battery"><b></b></div></div></div>
+            <img class="appicon" src="../scripts/phone_kit/leonida_registry/icons/berthcontrol.png" alt="">
+            <div class="wordmark">Berth Control</div>
+            <div class="tagline">No slip-ups.</div>
+            <div class="rolebadge">CAPTAIN</div>
+          </div>
+          <div class="header-shade"></div>
+          <div class="body">
+            <div class="row photo"><img src="../scripts/phone_kit/leonida_registry/photos/venues/brians.jpg" alt=""><span class="tag">BERTH</span><div class="dots"><i></i><i></i><i></i></div></div>
+            <div class="row header">Buy berth</div>
+            <div class="row info">Brian's Marina</div>
+            <div class="row info">Price $120,000</div>
+            <div class="row info">Stores up to 4 boats.</div>
+            <div class="row action selected"><span class="label">Confirm purchase</span><span class="detail money">$120k</span></div>
+            <div class="row action"><span class="label">Cancel</span><span class="chev">&gt;</span></div>
+          </div>
+          <div class="footer">
+            <div class="hint"><span class="key">ENTER</span><span>Select</span></div>
+            <div class="hint back"><span class="key">BKSP</span><span class="word">Back</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toolbar">
+    <button data-view="all" class="active">Both home screens</button>
+    <button data-view="wing-order">Wing It — order aircraft</button>
+    <button data-view="wing-hangar">Wing It — buy hangar</button>
+    <button data-view="wing-property">Wing It — owned hangar</button>
+    <button data-view="berth-vehicle">Berth Control — owned boat</button>
+    <button data-view="berth-berth">Berth Control — buy berth</button>
+  </div>
+</div>
+
+<script>
+  const params = new URLSearchParams(location.search);
+  const requested = params.get('view');
+  function applyView(view) {
+    document.body.classList.remove('single');
+    document.querySelectorAll('.phone-wrap').forEach(el => el.style.display = '');
+    document.querySelectorAll('.phone-wrap.extra').forEach(el => el.style.display = 'none');
+    document.querySelectorAll('.toolbar button').forEach(b => b.classList.toggle('active', b.dataset.view === view));
+    if (view && view !== 'all') {
+      document.body.classList.add('single');
+      document.querySelectorAll('.phone-wrap').forEach(el => el.style.display = 'none');
+      const el = document.getElementById(view);
+      if (el) el.style.display = 'flex';
+    }
+  }
+  if (requested) {
+    document.querySelector('.page').style.padding = '18px';
+    document.querySelector('.toolbar').style.display = 'none';
+    applyView(requested);
+  } else {
+    applyView('all');
+  }
+  document.querySelectorAll('.toolbar button').forEach(btn => {
+    btn.addEventListener('click', () => applyView(btn.dataset.view));
+  });
+</script>
+</body>
+</html>
