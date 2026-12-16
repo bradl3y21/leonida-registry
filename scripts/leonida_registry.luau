@@ -32,20 +32,27 @@ local MAX_ACTIVE_PER_VENUE = 1
 local WALLET = 0x96F2DE61 -- PATHSET_PLAYER_CURRENCY
 local BANK = 0x545AA73A -- PATHSET_PLAYER_CURRENCY_BANK
 
--- TESTING PRICES: the live test save has about $112k, so list prices and fees are
--- scaled down to make every hangar/berth/aircraft/boat flow easy to exercise.
--- Set TEST_PRICE_SCALE = 1.0 (and TEST_PRICE_MIN = 0, TEST_FEE_MIN = 0) to restore
--- the full list prices; the original numbers stay in the tables below and are
--- kept as entry.list_price / venue.list_price.
-local TEST_PRICE_SCALE = 0.02
-local TEST_PRICE_STEP = 50
-local TEST_PRICE_MIN = 250
-local TEST_VENUE_MIN = 1000
-local TEST_FEE_MIN = 100
+-- Pricing: public saves use the full list prices in the tables below. Saves created
+-- with the v0.1.0 2% testing scale are migrated automatically (ledger line "S|0.02")
+-- and keep their scaled prices. Set vise.storage key "price_scale" to a number
+-- (for example 0.02) to force a dev/test scale on a local save.
+local PRICE = {
+    full = 1.0,
+    legacy = 0.02,
+    step = 50,
+    vehicle_min = 250,
+    venue_min = 1000,
+    fee_min = 100,
+}
 
-local function test_price(value, min_price)
-    local scaled = math.floor((tonumber(value) or 0) * TEST_PRICE_SCALE / TEST_PRICE_STEP + 0.5) * TEST_PRICE_STEP
-    return math.max(min_price or TEST_PRICE_MIN, scaled)
+function PRICE.scale(value, min_price, scale)
+    local s = tonumber(scale) or PRICE.full
+    local base = tonumber(value) or 0
+    if s >= 0.999 then
+        return math.max(0, math.floor(base + 0.5))
+    end
+    local scaled = math.floor(base * s / PRICE.step + 0.5) * PRICE.step
+    return math.max(min_price or PRICE.vehicle_min, scaled)
 end
 
 local function fit(text, max_len)
@@ -94,6 +101,61 @@ local function price_short(value)
         return string.format("$%.1fk", n / 1000)
     end
     return "$" .. tostring(n)
+end
+
+local REG = { letters = "ABCDEFGHJKLMNPQRSTUVWXYZ" }
+
+function REG.hash(text)
+    local h = 2166136261
+    local s = tostring(text or "")
+    for i = 1, #s do
+        h = (h * 131 + string.byte(s, i)) % 2147483647
+    end
+    return h
+end
+
+function REG.sanitize(text)
+    local s = string.upper(tostring(text or ""))
+    s = string.gsub(s, "[^A-Z0-9%-]", "")
+    if #s < 3 or #s > 10 then
+        return nil
+    end
+    return s
+end
+
+-- Tail number for aircraft/helicopters (N472LR style), slip code for boats (SL-4821).
+function REG.code(kind, seed_text, used)
+    for attempt = 0, 63 do
+        local h = REG.hash(tostring(seed_text or "") .. ":" .. tostring(attempt))
+        local code
+        if kind == "boat" then
+            code = string.format("SL-%04d", h % 10000)
+        else
+            local digits = 100 + (h % 900)
+            local a_idx = math.floor(h / 1000) % #REG.letters + 1
+            local b_idx = math.floor(h / 37000) % #REG.letters + 1
+            code = string.format(
+                "N%d%s%s",
+                digits,
+                string.sub(REG.letters, a_idx, a_idx),
+                string.sub(REG.letters, b_idx, b_idx)
+            )
+        end
+        if used == nil or used[code] == nil then
+            if used ~= nil then
+                used[code] = true
+            end
+            return code
+        end
+    end
+    return if kind == "boat" then "SL-0001" else "N100AA"
+end
+
+function REG.label(kind)
+    if kind == "boat" then
+        return "Slip no."
+    end
+    return "Tail no."
 end
 
 local function split_text(text, sep)
@@ -282,11 +344,9 @@ local MARINAS = {
 
 local VENUES = { aero = AIRPORTS, marine = MARINAS }
 
--- Apply the testing price scale to venues (full prices stay in venue.list_price).
 for _, list in ipairs({ AIRPORTS, MARINAS }) do
     for _, venue in ipairs(list) do
         venue.list_price = venue.price
-        venue.price = test_price(venue.price, TEST_VENUE_MIN)
     end
 end
 
@@ -370,17 +430,33 @@ local function app_of_kind(kind)
 end
 
 local function registration_fee_for(entry)
-    local base = math.floor((entry.price or 0) * 0.05 / TEST_PRICE_STEP + 0.5) * TEST_PRICE_STEP
-    return math.max(TEST_FEE_MIN, base)
+    local base = math.floor((entry.price or 0) * 0.05 / PRICE.step + 0.5) * PRICE.step
+    return math.max(PRICE.fee_min, base)
 end
 
 for _, entry in ipairs(CATALOG) do
     entry.list_price = entry.price
-    entry.price = test_price(entry.price)
     entry.app = app_of_kind(entry.kind)
-    entry.fee = registration_fee_for(entry)
     CATALOG_BY_ID[entry.id] = entry
 end
+
+function PRICE.apply(scale)
+    local s = tonumber(scale) or PRICE.full
+    if s <= 0 then
+        s = PRICE.full
+    end
+    for _, list in ipairs({ AIRPORTS, MARINAS }) do
+        for _, venue in ipairs(list) do
+            venue.price = PRICE.scale(venue.list_price, PRICE.venue_min, s)
+        end
+    end
+    for _, entry in ipairs(CATALOG) do
+        entry.price = PRICE.scale(entry.list_price, PRICE.vehicle_min, s)
+        entry.fee = registration_fee_for(entry)
+    end
+end
+
+PRICE.apply(PRICE.full)
 
 -- Vehicle and venue photos shipped with the mod (real GTA VI captures).
 -- These paths are served to the phone-kit page from scripts/phone_kit/leonida_registry/.
@@ -466,6 +542,7 @@ end
 local ledger = {
     props = { aero = {}, marine = {} },
     vehicles = {},
+    price_scale = PRICE.full,
 }
 
 -- Forward declarations shared by persistence and UI code.
@@ -500,7 +577,48 @@ local function make_record(entry, home)
         label = entry.label,
         price = entry.price,
         home = home,
+        reg = nil,
+        destroyed = false,
     }
+end
+
+function REG.used()
+    local used = {}
+    for _, item in ipairs(ledger.vehicles) do
+        if type(item.reg) == "string" and item.reg ~= "" then
+            used[item.reg] = true
+        end
+    end
+    return used
+end
+
+function REG.assign(rec)
+    rec.reg = REG.code(
+        rec.kind,
+        tostring(rec.id or rec.catalog_id or rec.hash or "vehicle") .. "|" .. tostring(rec.home or ""),
+        REG.used()
+    )
+    return rec.reg
+end
+
+function REG.ensure(state)
+    local used = {}
+    local added = false
+    for _, rec in ipairs(state.vehicles) do
+        local code = if type(rec.reg) == "string" then REG.sanitize(rec.reg) else nil
+        if code == nil or used[code] ~= nil then
+            rec.reg = REG.code(
+                rec.kind,
+                tostring(rec.id or rec.catalog_id or rec.hash or "vehicle") .. "|" .. tostring(rec.home or ""),
+                used
+            )
+            added = true
+        else
+            rec.reg = code
+            used[code] = true
+        end
+    end
+    state.regs_added = added
 end
 
 local function record_hash(rec)
@@ -519,6 +637,7 @@ end
 
 local function encode_ledger()
     local lines = { SAVE_TAG }
+    table.insert(lines, "S|" .. tostring(ledger.price_scale or PRICE.full))
     for _, venue in ipairs(AIRPORTS) do
         if ledger.props.aero[venue.id] then
             table.insert(lines, "H|" .. venue.id)
@@ -530,8 +649,10 @@ local function encode_ledger()
         end
     end
     for _, rec in ipairs(ledger.vehicles) do
+        local reg = tostring(rec.reg or "")
+        local dead = if rec.destroyed then "|D" else ""
         if rec.catalog_id ~= nil and find_catalog_entry(rec.catalog_id) ~= nil then
-            table.insert(lines, "C|" .. rec.catalog_id .. "|" .. rec.home)
+            table.insert(lines, "C|" .. rec.catalog_id .. "|" .. rec.home .. "|" .. reg .. dead)
         else
             table.insert(
                 lines,
@@ -543,6 +664,9 @@ local function encode_ledger()
                     .. sanitize_label(rec.label)
                     .. "|"
                     .. rec.home
+                    .. "|"
+                    .. reg
+                    .. dead
             )
         end
     end
@@ -553,6 +677,7 @@ local function decode_ledger(payload)
     local fresh = {
         props = { aero = {}, marine = {} },
         vehicles = {},
+        price_scale = PRICE.full,
     }
     if type(payload) ~= "string" or payload == "" then
         return fresh
@@ -565,10 +690,18 @@ local function decode_ledger(payload)
         return fresh
     end
     local seen_ids = {}
+    local saw_scale = false
+    local record_count = 0
     for i = 2, #lines do
         local f = split_text(lines[i], "|")
         local tag = f[1]
-        if tag == "H" and f[2] ~= nil and venue_by_id("aero", f[2]) ~= nil then
+        if tag == "S" and f[2] ~= nil then
+            local sc = tonumber(f[2])
+            if sc ~= nil and sc > 0 and sc <= 10 then
+                fresh.price_scale = sc
+                saw_scale = true
+            end
+        elseif tag == "H" and f[2] ~= nil and venue_by_id("aero", f[2]) ~= nil then
             fresh.props.aero[f[2]] = true
         elseif tag == "B" and f[2] ~= nil and venue_by_id("marine", f[2]) ~= nil then
             fresh.props.marine[f[2]] = true
@@ -577,7 +710,15 @@ local function decode_ledger(payload)
             if entry ~= nil and venue_by_id(entry.app, f[3]) ~= nil and not seen_ids[entry.id] then
                 if #fresh.vehicles < MAX_VEHICLES then
                     seen_ids[entry.id] = true
-                    table.insert(fresh.vehicles, make_record(entry, f[3]))
+                    local rec = make_record(entry, f[3])
+                    if f[4] ~= nil then
+                        rec.reg = REG.sanitize(f[4])
+                    end
+                    if f[5] == "D" then
+                        rec.destroyed = true
+                    end
+                    table.insert(fresh.vehicles, rec)
+                    record_count += 1
                 end
             end
         elseif tag == "X" and f[2] ~= nil and f[3] ~= nil and f[4] ~= nil and f[5] ~= nil then
@@ -601,12 +742,20 @@ local function decode_ledger(payload)
                             label = sanitize_label(f[4]),
                             price = 0,
                             home = f[5],
+                            reg = if f[6] ~= nil then REG.sanitize(f[6]) else nil,
+                            destroyed = f[7] == "D",
                         })
+                        record_count += 1
                     end
                 end
             end
         end
     end
+    -- v0.1.0 saves were written before the S line existed and used the 2% test scale.
+    if not saw_scale and record_count > 0 then
+        fresh.price_scale = PRICE.legacy
+    end
+    REG.ensure(fresh)
     return fresh
 end
 
@@ -617,9 +766,30 @@ end
 
 local function load_ledger_from_payload(payload)
     ledger = decode_ledger(payload)
+    PRICE.apply(ledger.price_scale)
+    if type(vise.storage) == "table" and type(vise.storage.get) == "function" then
+        local ok_override, override = pcall(vise.storage.get, "price_scale")
+        if ok_override and type(override) == "number" and override > 0 and override <= 10 then
+            ledger.price_scale = override
+            PRICE.apply(override)
+        end
+    end
+    -- Catalog record prices follow the active price scale (decoded records may have been
+    -- built before the ledger's S line/legacy scale was known).
+    for _, rec in ipairs(ledger.vehicles) do
+        if rec.catalog_id ~= nil then
+            local entry = find_catalog_entry(rec.catalog_id)
+            if entry ~= nil then
+                rec.price = entry.price
+            end
+        end
+    end
     save_loaded = true
     load_revision += 1
     pending_save = false
+    if ledger.regs_added then
+        mark_dirty()
+    end
     -- Reset navigation after a story save load so stale vehicle references never linger.
     if views ~= nil then
         views.aero.screen = "main"
@@ -2413,6 +2583,157 @@ local function update_hangar_doors(dt)
     end
 end
 
+local EXTRA = {
+    receipts = { aero = nil, marine = nil },
+    seq = 0,
+    call = { id = nil, phase = nil, at = 0.0, until_at = 0.0 },
+}
+
+function EXTRA.app_title(which)
+    if which == "aero" then
+        return "Wing It"
+    end
+    return "Berth Control"
+end
+
+function EXTRA.game_clock_fields()
+    local function num(name, fallback)
+        if not vise.native.available() then
+            return fallback
+        end
+        local ok, v = pcall(vise.native.call, name, "->i32")
+        if ok and type(v) == "number" then
+            return math.floor(v)
+        end
+        return fallback
+    end
+    return num("CLOCK::GET_CLOCK_HOURS", 12),
+        num("CLOCK::GET_CLOCK_MINUTES", 0),
+        num("CLOCK::GET_CLOCK_DAY_OF_MONTH", 1),
+        num("CLOCK::GET_CLOCK_MONTH", 1),
+        num("CLOCK::GET_CLOCK_YEAR", 2026)
+end
+
+function EXTRA.clock_time_text(h, m)
+    local hh = ((h % 24) + 24) % 24
+    local suffix = if hh >= 12 then "pm" else "am"
+    local h12 = hh % 12
+    if h12 == 0 then
+        h12 = 12
+    end
+    return string.format("%d:%02d %s", h12, m % 60, suffix)
+end
+
+function EXTRA.receipt_when_text()
+    local h, m, day, month, year = EXTRA.game_clock_fields()
+    return string.format(
+        "%04d-%02d-%02d %s",
+        year % 10000,
+        math.clamp(month, 1, 12),
+        math.clamp(day, 1, 31),
+        EXTRA.clock_time_text(h, m)
+    )
+end
+
+function EXTRA.next_receipt_ref()
+    EXTRA.seq += 1
+    local h, m, _, _, year = EXTRA.game_clock_fields()
+    return string.format("LR-%04d-%04d", year % 10000, (EXTRA.seq * 37 + h * 13 + m * 7) % 10000)
+end
+
+function EXTRA.build_receipt(which, opts)
+    local lines = {}
+    for _, line in ipairs(opts.lines or {}) do
+        table.insert(lines, tostring(line))
+    end
+    EXTRA.receipts[which] = {
+        title = tostring(opts.title or "Receipt"),
+        tag = tostring(opts.tag or EXTRA.app_title(which)),
+        ref = EXTRA.next_receipt_ref(),
+        when = EXTRA.receipt_when_text(),
+        lines = lines,
+        footer = tostring(opts.footer or ("Thank you for choosing " .. EXTRA.app_title(which) .. ".")),
+    }
+end
+
+function EXTRA.notify(title, body, seconds)
+    if not vise.native.available() then
+        return
+    end
+    if GameUI ~= nil and type(GameUI.notice) == "function" then
+        local text = tostring(body or "")
+        if title ~= nil and tostring(title) ~= "" then
+            text = tostring(title) .. ": " .. text
+        end
+        -- VISE's "tip" notice renders the native dark notification box (top-left);
+        -- the "toast" kind returns an internal error in 1.0.2.1.
+        pcall(GameUI.notice, "tip", "", text, { seconds = seconds or 6 })
+    end
+end
+
+-- Best-effort native call-screen overlay: VISE can only drive UiCallScreen while it is
+-- already registered/can launch, so skip arm-for-later when unavailable and rely on the toast.
+function EXTRA.try_phone_call(caller, status, seconds)
+    if GameUI == nil then
+        return
+    end
+    local phone_api = GameUI.phone
+    if type(phone_api) ~= "table" or type(phone_api.call_show) ~= "function" then
+        return
+    end
+    local can_show = false
+    if type(phone_api.call_state) == "function" then
+        local ok, st = pcall(phone_api.call_state)
+        if ok and type(st) == "table" and (st.screen_registered == true or st.can_launch == true) then
+            can_show = true
+        end
+    end
+    if not can_show then
+        return
+    end
+    if EXTRA.call.id ~= nil and type(phone_api.call_end) == "function" then
+        pcall(phone_api.call_end, EXTRA.call.id)
+    end
+    local okc, id = pcall(phone_api.call_show, {
+        caller = tostring(caller or "Leonida Registry"),
+        status = tostring(status or "Update"),
+        state = "ringing",
+    })
+    if okc and type(id) == "number" then
+        EXTRA.call.id = id
+        EXTRA.call.phase = "ringing"
+        EXTRA.call.at = 0.0
+        EXTRA.call.until_at = seconds or 6.0
+    end
+end
+
+function EXTRA.update_phone_call(dt)
+    local id = EXTRA.call.id
+    if id == nil or GameUI == nil or type(GameUI.phone) ~= "table" then
+        return
+    end
+    local phone_api = GameUI.phone
+    EXTRA.call.at += dt
+    if EXTRA.call.phase == "ringing" and EXTRA.call.at >= 1.2 then
+        EXTRA.call.phase = "connected"
+        if type(phone_api.call_update) == "function" then
+            pcall(phone_api.call_update, id, { state = "connected" })
+        end
+    end
+    if EXTRA.call.at >= (EXTRA.call.until_at or 6.0) then
+        if type(phone_api.call_end) == "function" then
+            pcall(phone_api.call_end, id)
+        end
+        EXTRA.call.id = nil
+        EXTRA.call.phase = nil
+    end
+end
+
+function EXTRA.recovery_fee(rec)
+    local base = math.floor((tonumber(rec.price) or 0) * 0.10 / PRICE.step + 0.5) * PRICE.step
+    return math.max(250, base)
+end
+
 local function set_notice(which, text)
     notices[which] = tostring(text or "")
 end
@@ -2569,8 +2890,15 @@ rebuild_rows = function(which)
     local function balance()
         table.insert(rows, { kind = "info", style = "balance", bank = balances.bank, wallet = balances.wallet })
     end
-    local function photo(image, tag)
-        table.insert(rows, { kind = "info", style = "photo", image = image, tag = tag or "" })
+    local function photo(image, tag, specs, spec_title)
+        table.insert(rows, {
+            kind = "info",
+            style = "photo",
+            image = image,
+            tag = tag or "",
+            specs = specs or {},
+            spec_title = spec_title or tag or "",
+        })
     end
     local function action(label, detail, fn, image)
         table.insert(rows, {
@@ -2628,7 +2956,8 @@ rebuild_rows = function(which)
             for _, rec in ipairs(records) do
                 local venue = venue_by_id(which, rec.home)
                 local venue_name = if venue ~= nil then venue.short else "Unknown"
-                action(fit(rec.label, 22), "Stored " .. venue_name, function()
+                local detail = if rec.destroyed then "Destroyed" else "Stored " .. venue_name
+                action(fit(rec.label, 22), detail, function()
                     queue(which, { op = "open_vehicle", id = rec.id })
                 end, vehicle_thumb(rec.catalog_id, rec.kind))
             end
@@ -2672,7 +3001,12 @@ rebuild_rows = function(which)
             go_screen(which, "main")
             return
         end
-        photo(vehicle_photo(entry.id, entry.kind), string.upper(kind_label(entry.kind)))
+        photo(vehicle_photo(entry.id, entry.kind), string.upper(kind_label(entry.kind)), {
+            entry.label,
+            kind_label(entry.kind),
+            "Price " .. format_money(entry.price),
+            "Registration " .. format_money(entry.fee),
+        }, entry.label)
         if notices[which] ~= "" then
             note(fit(notices[which], 40))
         end
@@ -2706,7 +3040,14 @@ rebuild_rows = function(which)
             go_screen(which, "main")
             return
         end
-        photo(venue_photo(which, venue.id), string.upper(property_noun(which)))
+        photo(venue_photo(which, venue.id), string.upper(property_noun(which)), {
+            venue.name,
+            property_noun(which),
+            "Price " .. format_money(venue.price),
+            if which == "aero"
+                then "Airport access + " .. tostring(SLOTS_PER_PROPERTY) .. " slots"
+                else "Stores up to " .. tostring(SLOTS_PER_PROPERTY) .. " boats",
+        }, venue.name)
         if notices[which] ~= "" then
             note(fit(notices[which], 40))
         end
@@ -2718,6 +3059,9 @@ rebuild_rows = function(which)
         else
             info("Stores up to " .. tostring(SLOTS_PER_PROPERTY) .. " boats.")
         end
+        action("Set GPS waypoint", "", function()
+            queue(which, { op = "property_waypoint", id = venue.id })
+        end)
         action("Confirm purchase", price_short(venue.price), function()
             queue(which, { op = "buy_property", id = venue.id })
         end)
@@ -2727,7 +3071,11 @@ rebuild_rows = function(which)
     elseif v.screen == "register" then
         local has_current = current_info ~= nil and current_info.app == which
         if has_current then
-            photo(vehicle_photo(current_info.catalog_id, current_info.kind), string.upper(kind_label(current_info.kind)))
+            photo(vehicle_photo(current_info.catalog_id, current_info.kind), string.upper(kind_label(current_info.kind)), {
+                current_info.label,
+                kind_label(current_info.kind),
+                "Registration fee " .. format_money(current_info.fee),
+            }, current_info.label)
         end
         if notices[which] ~= "" then
             note(fit(notices[which], 40))
@@ -2771,34 +3119,52 @@ rebuild_rows = function(which)
         end
         local venue = venue_by_id(which, rec.home)
         local venue_name = if venue ~= nil then venue.short else "Unknown"
-        photo(vehicle_photo(rec.catalog_id, rec.kind), string.upper(kind_label(rec.kind)))
+        local reg = tostring(rec.reg or "-")
+        local specs = {
+            rec.label,
+            kind_label(rec.kind),
+            REG.label(rec.kind) .. " " .. reg,
+            "Home: " .. venue_name,
+        }
+        if rec.destroyed then
+            table.insert(specs, "Status: destroyed")
+        end
+        photo(vehicle_photo(rec.catalog_id, rec.kind), string.upper(kind_label(rec.kind)), specs, rec.label)
         if notices[which] ~= "" then
             note(fit(notices[which], 40))
         end
         header(fit(rec.label, 30))
-        info(kind_label(rec.kind) .. "  |  Stored: " .. venue_name)
-        local venues = owned_venues(which)
-        if #venues > 1 then
-            local names = {}
-            local current_idx = 1
-            for i, item in ipairs(venues) do
-                table.insert(names, item.short)
-                if item.id == rec.home then
-                    current_idx = i
+        info(kind_label(rec.kind) .. "  |  " .. REG.label(rec.kind) .. " " .. reg)
+        if rec.destroyed then
+            info("Status: destroyed - recovery needed")
+            action("Recover vehicle", price_short(EXTRA.recovery_fee(rec)), function()
+                queue(which, { op = "recover_vehicle", id = rec.id })
+            end)
+        else
+            info("Stored: " .. venue_name)
+            local venues = owned_venues(which)
+            if #venues > 1 then
+                local names = {}
+                local current_idx = 1
+                for i, item in ipairs(venues) do
+                    table.insert(names, item.short)
+                    if item.id == rec.home then
+                        current_idx = i
+                    end
                 end
+                choice("Home " .. string.lower(property_noun(which)), names, current_idx, function(next_idx)
+                    queue(which, { op = "move_home", id = rec.id, home_index = next_idx })
+                end)
             end
-            choice("Home " .. string.lower(property_noun(which)), names, current_idx, function(next_idx)
-                queue(which, { op = "move_home", id = rec.id, home_index = next_idx })
+            action("Retrieve", venue_name, function()
+                queue(which, { op = "retrieve", id = rec.id })
             end)
-        end
-        action("Retrieve", venue_name, function()
-            queue(which, { op = "retrieve", id = rec.id })
-        end)
-        local refund = math.floor((rec.price or 0) * 0.5)
-        if refund > 0 then
-            action("Sell (50%)", price_short(refund), function()
-                queue(which, { op = "open_sell", id = rec.id })
-            end)
+            local refund = math.floor((rec.price or 0) * 0.5)
+            if refund > 0 then
+                action("Sell (50%)", price_short(refund), function()
+                    queue(which, { op = "open_sell", id = rec.id })
+                end)
+            end
         end
         action("Back", "", function()
             queue(which, { op = "go_main" })
@@ -2809,19 +3175,47 @@ rebuild_rows = function(which)
             go_screen(which, "main")
             return
         end
-        photo(vehicle_photo(rec.catalog_id, rec.kind), string.upper(kind_label(rec.kind)))
+        local refund = math.floor((rec.price or 0) * 0.5)
+        photo(vehicle_photo(rec.catalog_id, rec.kind), string.upper(kind_label(rec.kind)), {
+            rec.label,
+            REG.label(rec.kind) .. " " .. tostring(rec.reg or "-"),
+            "Refund " .. format_money(refund),
+            "Removed from registry",
+        }, rec.label)
         if notices[which] ~= "" then
             note(fit(notices[which], 40))
         end
-        local refund = math.floor((rec.price or 0) * 0.5)
         header("Sell " .. fit(rec.label, 26))
-        info("Refund " .. format_money(refund))
-        info("Removed from your registry.")
-        action("Confirm sale", price_short(refund), function()
-            queue(which, { op = "sell_vehicle", id = rec.id })
-        end)
-        action("Cancel", "", function()
-            queue(which, { op = "open_vehicle", id = rec.id })
+        if rec.destroyed then
+            info("Recover it before selling.")
+            action("Back", "", function()
+                queue(which, { op = "open_vehicle", id = rec.id })
+            end)
+        else
+            info("Refund " .. format_money(refund))
+            info("Removed from your registry.")
+            action("Confirm sale", price_short(refund), function()
+                queue(which, { op = "sell_vehicle", id = rec.id })
+            end)
+            action("Cancel", "", function()
+                queue(which, { op = "open_vehicle", id = rec.id })
+            end)
+        end
+    elseif v.screen == "receipt" then
+        local r = EXTRA.receipts[which]
+        if r == nil then
+            go_screen(which, "main")
+            return
+        end
+        header(fit(r.tag .. " " .. r.title, 32))
+        info("Ref " .. r.ref)
+        info(fit(r.when, 36))
+        for _, line in ipairs(r.lines) do
+            info(fit(line, 40))
+        end
+        note(fit(r.footer, 40))
+        action("Done", "", function()
+            queue(which, { op = "go_main" })
         end)
     elseif v.screen == "property" then
         local venue = if v.nav ~= nil and v.nav.id ~= nil then venue_by_id(which, v.nav.id) else nil
@@ -2829,7 +3223,18 @@ rebuild_rows = function(which)
             go_screen(which, "main")
             return
         end
-        photo(venue_photo(which, venue.id), string.upper(property_noun(which)))
+        local used = venue_usage(which, venue.id)
+        local modes = { "Closed", "Open" }
+        local idx = door_mode_index(venue.id)
+        local specs = {
+            venue.name,
+            property_noun(which),
+            "Slots used: " .. tostring(used) .. "/" .. tostring(SLOTS_PER_PROPERTY),
+        }
+        if which == "aero" then
+            table.insert(specs, "Hangar doors: " .. modes[idx])
+        end
+        photo(venue_photo(which, venue.id), string.upper(property_noun(which)), specs, venue.name)
         if notices[which] ~= "" then
             note(fit(notices[which], 40))
         end
@@ -2837,12 +3242,9 @@ rebuild_rows = function(which)
         if venue.building_name ~= nil then
             info(fit(venue.building_name, 40))
         end
-        local used = venue_usage(which, venue.id)
         if which == "aero" then
             info("Hangar  |  " .. tostring(used) .. "/" .. tostring(SLOTS_PER_PROPERTY) .. " aircraft stored")
             info("Airport access active on this property.")
-            local modes = { "Closed", "Open" }
-            local idx = door_mode_index(venue.id)
             choice("Hangar doors", modes, idx, function(next_idx)
                 queue(which, { op = "set_door_mode", id = venue.id, index = next_idx })
             end)
@@ -2918,8 +3320,16 @@ local function finish_spawn_job(ok, message)
     end
     local rec = spawn_job.rec
     local which = spawn_job.which
+    local venue = spawn_job.venue
     if message ~= nil then
         set_notice(which, message)
+    end
+    if ok and rec ~= nil then
+        local where = if venue ~= nil then venue.short else "your " .. string.lower(property_noun(which))
+        local code = tostring(rec.reg or "")
+        local extra = if code ~= "" then " (" .. code .. ")" else ""
+        EXTRA.notify(EXTRA.app_title(which), rec.label .. " ready at " .. where .. extra .. ".")
+        EXTRA.try_phone_call(EXTRA.app_title(which), "Ready for pickup", 5)
     end
     if apps[which] ~= nil and apps[which].visible then
         rebuild_rows(which)
@@ -3064,9 +3474,18 @@ local function start_retrieve(which, id)
             pcall(vise.native.call, "VEHICLE::SET_VEHICLE_FIXED", "h->", existing)
             pcall(vise.native.call, "VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY", "h,b,i32,b->b", existing, true, 0, true)
         end
-        live_meta[rec.id] = { order = next_live_order(), venue = venue.id, app = which }
+        live_meta[rec.id] = {
+            order = next_live_order(),
+            venue = venue.id,
+            app = which,
+            x = x,
+            y = y,
+            z = z,
+        }
         set_waypoint(x, y, z)
         set_notice(which, "Moved " .. fit(rec.label, 18) .. " to " .. venue.short .. ".")
+        EXTRA.notify(EXTRA.app_title(which), rec.label .. " ready at " .. venue.short .. " (" .. tostring(rec.reg or "") .. ").")
+        EXTRA.try_phone_call(EXTRA.app_title(which), "Ready for pickup", 5)
         rebuild_rows(which)
         return
     end
@@ -3261,7 +3680,14 @@ local function advance_spawn_job(dt)
             end
             local rec = spawn_job.rec
             live_vehicles[rec.id] = veh
-            live_meta[rec.id] = { order = next_live_order(), venue = spawn_job.venue.id, app = spawn_job.which }
+            live_meta[rec.id] = {
+                order = next_live_order(),
+                venue = spawn_job.venue.id,
+                app = spawn_job.which,
+                x = spawn_job.x,
+                y = spawn_job.y,
+                z = spawn_job.z,
+            }
             strip_vehicle_tracker(veh, rec.id)
             set_waypoint(spawn_job.x, spawn_job.y, spawn_job.z)
             finish_spawn_job(true, "Retrieved " .. fit(rec.label, 18) .. " at " .. spawn_job.venue.short .. ".")
@@ -3270,6 +3696,237 @@ local function advance_spawn_job(dt)
         end
     else
         finish_spawn_job(false, "Spawn request lost.")
+    end
+end
+
+-- ---------------------------------------------------------------------------
+-- Owned active vehicle prompts (store) and destruction/recovery monitoring
+-- ---------------------------------------------------------------------------
+
+local VEHICLE_GUARD = {
+    prompt = {
+        handle = nil,
+        rec_id = nil,
+        text = nil,
+        x = nil,
+        y = nil,
+        z = nil,
+        timer = 0.0,
+        clock = 0.0,
+        failed_at = -100.0,
+    },
+    fate_timer = 0.0,
+}
+
+function VEHICLE_GUARD.remove_prompt()
+    if VEHICLE_GUARD.prompt.handle ~= nil then
+        pcall(VEHICLE_GUARD.prompt.handle.remove, VEHICLE_GUARD.prompt.handle)
+    end
+    VEHICLE_GUARD.prompt.handle = nil
+    VEHICLE_GUARD.prompt.rec_id = nil
+    VEHICLE_GUARD.prompt.text = nil
+    VEHICLE_GUARD.prompt.x = nil
+    VEHICLE_GUARD.prompt.y = nil
+    VEHICLE_GUARD.prompt.z = nil
+end
+
+function VEHICLE_GUARD.store(rec_id)
+    local rec = nil
+    for _, item in ipairs(ledger.vehicles) do
+        if item.id == rec_id then
+            rec = item
+            break
+        end
+    end
+    local handle = live_vehicles[rec_id]
+    if rec == nil or handle == nil or not entity_exists(handle) then
+        VEHICLE_GUARD.remove_prompt()
+        return
+    end
+    local ped = get_player_ped()
+    if ped == nil then
+        return
+    end
+    local current = get_player_vehicle(ped)
+    if current ~= nil and current == handle then
+        return
+    end
+    local which = app_of_kind(rec.kind)
+    local venue = venue_by_id(which, rec.home)
+    local where = if venue ~= nil then venue.short else "storage"
+    delete_entity_handle(handle)
+    live_vehicles[rec_id] = nil
+    live_meta[rec_id] = nil
+    notices[which] = "Stored " .. fit(rec.label, 18) .. " at " .. where .. "."
+    EXTRA.notify(EXTRA.app_title(which), rec.label .. " stored at " .. where .. ".")
+    if apps[which] ~= nil and apps[which].visible then
+        rebuild_rows(which)
+    end
+    VEHICLE_GUARD.remove_prompt()
+    vise.log("leonida_registry: stored active " .. rec.id .. " via prompt")
+end
+
+function VEHICLE_GUARD.update_prompts(dt)
+    VEHICLE_GUARD.prompt.timer -= dt
+    VEHICLE_GUARD.prompt.clock += dt
+    if VEHICLE_GUARD.prompt.timer > 0.0 then
+        return
+    end
+    VEHICLE_GUARD.prompt.timer = 0.5
+    if GameUI == nil or type(GameUI.prompt) ~= "function" or not vise.native.available() then
+        VEHICLE_GUARD.remove_prompt()
+        return
+    end
+    local ped = get_player_ped()
+    if ped == nil then
+        VEHICLE_GUARD.remove_prompt()
+        return
+    end
+    local okp, px, py, pz = pcall(vise.native.call, "ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
+    if not okp or type(px) ~= "number" or type(py) ~= "number" then
+        VEHICLE_GUARD.remove_prompt()
+        return
+    end
+    local current = get_player_vehicle(ped)
+    local best_id, best_rec, best_x, best_y, best_z, best_d2 = nil, nil, nil, nil, nil, nil
+    for rec_id, handle in pairs(live_vehicles) do
+        if handle ~= nil and entity_exists(handle) and not (current ~= nil and current == handle) then
+            local okc, vx, vy, vz = pcall(vise.native.call, "ENTITY::GET_ENTITY_COORDS", "h,b->v3", handle, true)
+            if okc and type(vx) == "number" and type(vy) == "number" then
+                local dx = vx - px
+                local dy = vy - py
+                local dz = (vz or pz) - pz
+                local d2 = dx * dx + dy * dy + dz * dz
+                if d2 <= 4.5 * 4.5 and (best_d2 == nil or d2 < best_d2) then
+                    local rec = nil
+                    for _, item in ipairs(ledger.vehicles) do
+                        if item.id == rec_id then
+                            rec = item
+                            break
+                        end
+                    end
+                    if rec ~= nil then
+                        best_id, best_rec, best_x, best_y, best_z, best_d2 = rec_id, rec, vx, vy, vz, d2
+                    end
+                end
+            end
+        end
+    end
+    if best_id == nil or best_rec == nil then
+        VEHICLE_GUARD.remove_prompt()
+        return
+    end
+    local text = "STORE " .. string.upper(kind_label(best_rec.kind))
+    local moved2 = 0.0
+    if VEHICLE_GUARD.prompt.x ~= nil and VEHICLE_GUARD.prompt.y ~= nil then
+        local dx = best_x - VEHICLE_GUARD.prompt.x
+        local dy = best_y - VEHICLE_GUARD.prompt.y
+        local dz = (best_z or 0.0) - (VEHICLE_GUARD.prompt.z or 0.0)
+        moved2 = dx * dx + dy * dy + dz * dz
+    end
+    local need_recreate = VEHICLE_GUARD.prompt.handle == nil
+        or VEHICLE_GUARD.prompt.rec_id ~= best_id
+        or VEHICLE_GUARD.prompt.text ~= text
+        or moved2 > 4.0
+    if need_recreate then
+        VEHICLE_GUARD.remove_prompt()
+        if VEHICLE_GUARD.prompt.clock - VEHICLE_GUARD.prompt.failed_at < 3.0 then
+            return
+        end
+        local target_id = best_id
+        local handle = GameUI.prompt({
+            text = text,
+            at = { x = best_x, y = best_y, z = (best_z or pz) + 1.2 },
+            on_press = function()
+                VEHICLE_GUARD.store(target_id)
+            end,
+        })
+        if handle ~= nil then
+            VEHICLE_GUARD.prompt.handle = handle
+            VEHICLE_GUARD.prompt.rec_id = best_id
+            VEHICLE_GUARD.prompt.text = text
+            VEHICLE_GUARD.prompt.x = best_x
+            VEHICLE_GUARD.prompt.y = best_y
+            VEHICLE_GUARD.prompt.z = best_z
+        else
+            VEHICLE_GUARD.prompt.failed_at = VEHICLE_GUARD.prompt.clock
+        end
+    end
+end
+
+function VEHICLE_GUARD.update_fate(dt)
+    VEHICLE_GUARD.fate_timer -= dt
+    if VEHICLE_GUARD.fate_timer > 0.0 then
+        return
+    end
+    VEHICLE_GUARD.fate_timer = 1.0
+    if not vise.native.available() then
+        return
+    end
+    local ped = get_player_ped()
+    if ped == nil then
+        return
+    end
+    local okp, px, py, pz = pcall(vise.native.call, "ENTITY::GET_ENTITY_COORDS", "h,b->v3", ped, true)
+    if not okp or type(px) ~= "number" or type(py) ~= "number" then
+        return
+    end
+    for rec_id, handle in pairs(live_vehicles) do
+        local meta = live_meta[rec_id]
+        if handle ~= nil and entity_exists(handle) then
+            if meta ~= nil then
+                local okc, vx, vy, vz = pcall(vise.native.call, "ENTITY::GET_ENTITY_COORDS", "h,b->v3", handle, true)
+                if okc and type(vx) == "number" and type(vy) == "number" then
+                    meta.x = vx
+                    meta.y = vy
+                    meta.z = vz
+                end
+            end
+        else
+            live_vehicles[rec_id] = nil
+            live_meta[rec_id] = nil
+            if VEHICLE_GUARD.prompt.rec_id == rec_id then
+                VEHICLE_GUARD.remove_prompt()
+            end
+            local rec = nil
+            for _, item in ipairs(ledger.vehicles) do
+                if item.id == rec_id then
+                    rec = item
+                    break
+                end
+            end
+            if rec ~= nil then
+                local which = app_of_kind(rec.kind)
+                local near = true
+                if meta ~= nil and type(meta.x) == "number" and type(meta.y) == "number" and type(px) == "number" then
+                    local dx = px - meta.x
+                    local dy = py - meta.y
+                    local dz = (pz or 0.0) - (meta.z or 0.0)
+                    near = (dx * dx + dy * dy + dz * dz) <= 300.0 * 300.0
+                end
+                if near then
+                    if not rec.destroyed then
+                        rec.destroyed = true
+                        mark_dirty()
+                        local venue = venue_by_id(which, rec.home)
+                        local where = if venue ~= nil then venue.short else "your " .. string.lower(property_noun(which))
+                        local fee = EXTRA.recovery_fee(rec)
+                        notices[which] = fit(rec.label .. " destroyed - recover at " .. where .. ".", 40)
+                        EXTRA.notify(
+                            EXTRA.app_title(which),
+                            rec.label .. " destroyed. Recover at " .. where .. " for " .. format_money(fee) .. "."
+                        )
+                        EXTRA.try_phone_call(EXTRA.app_title(which), "Vehicle recovery notice", 6)
+                        if apps[which] ~= nil and apps[which].visible then
+                            rebuild_rows(which)
+                        end
+                        vise.log("leonida_registry: active " .. rec.id .. " destroyed; marked recoverable at " .. tostring(rec.home))
+                    end
+                else
+                    vise.log("leonida_registry: active " .. rec.id .. " returned to storage (entity gone while away)")
+                end
+            end
+        end
     end
 end
 
@@ -3660,13 +4317,21 @@ local function process_pending_action()
         end
         ledger.props[which][venue.id] = true
         mark_dirty()
-        if which == "aero" then
-            notices[which] = "Bought " .. venue.short .. " - airport access unlocked."
-        else
-            notices[which] = "Bought " .. venue.short .. " berth."
-        end
+        notices[which] = ""
+        EXTRA.build_receipt(which, {
+            title = "Purchase receipt",
+            lines = {
+                "Property: " .. venue.name,
+                (if which == "aero" then "Type: Airport hangar" else "Type: Marina berth"),
+                "Paid: " .. format_money(venue.price),
+                "Slots: " .. tostring(SLOTS_PER_PROPERTY) .. " " .. vehicle_noun(which),
+            },
+            footer = if which == "aero" then "Airport access unlocked." else "Berth is ready for boats.",
+        })
+        EXTRA.notify(EXTRA.app_title(which), "Purchase approved: " .. venue.name .. ".")
+        EXTRA.try_phone_call(EXTRA.app_title(which), "Purchase approved", 6)
         vise.log("leonida_registry: bought property " .. venue.id .. " for " .. which)
-        go_screen(which, "main")
+        go_screen(which, "receipt", {})
         return
     elseif op == "buy_vehicle" then
         local entry = if action.id ~= nil then find_catalog_entry(action.id) else nil
@@ -3701,10 +4366,24 @@ local function process_pending_action()
         end
         local rec = make_record(entry, venue.id)
         table.insert(ledger.vehicles, rec)
+        REG.assign(rec)
         mark_dirty()
-        notices[which] = "Bought " .. fit(entry.label, 18) .. " at " .. venue.short .. "."
-        vise.log("leonida_registry: bought vehicle " .. entry.id .. " at " .. venue.id)
-        go_screen(which, "main")
+        notices[which] = ""
+        EXTRA.build_receipt(which, {
+            title = "Order receipt",
+            lines = {
+                "Item: " .. entry.label,
+                "Type: " .. kind_label(entry.kind),
+                (if entry.kind == "boat" then "Slip no.: " else "Tail no.: ") .. tostring(rec.reg),
+                "Home: " .. venue.name,
+                "Paid: " .. format_money(entry.price),
+            },
+            footer = "Stored at " .. venue.short .. ". Retrieve it in the app.",
+        })
+        EXTRA.notify(EXTRA.app_title(which), "Registration approved: " .. entry.label .. " (" .. tostring(rec.reg) .. ").")
+        EXTRA.try_phone_call(EXTRA.app_title(which), "Registration approved", 6)
+        vise.log("leonida_registry: bought vehicle " .. entry.id .. " at " .. venue.id .. " reg " .. tostring(rec.reg))
+        go_screen(which, "receipt", {})
         return
     elseif op == "register_vehicle" then
         local fresh = read_current_vehicle_info()
@@ -3761,15 +4440,41 @@ local function process_pending_action()
             }
         end
         table.insert(ledger.vehicles, rec)
+        REG.assign(rec)
         if action.keep_handle == nil and fresh.handle ~= nil then
             live_vehicles[rec.id] = fresh.handle
-            live_meta[rec.id] = { order = next_live_order(), venue = venue.id, app = which }
+            local vx, vy, vz = nil, nil, nil
+            local okc, x, y, z = pcall(vise.native.call, "ENTITY::GET_ENTITY_COORDS", "h,b->v3", fresh.handle, true)
+            if okc then
+                vx, vy, vz = x, y, z
+            end
+            live_meta[rec.id] = {
+                order = next_live_order(),
+                venue = venue.id,
+                app = which,
+                x = vx,
+                y = vy,
+                z = vz,
+            }
             strip_vehicle_tracker(fresh.handle, rec.id)
         end
         mark_dirty()
-        notices[which] = "Registered " .. fit(rec.label, 18) .. " at " .. venue.short .. "."
-        vise.log("leonida_registry: registered " .. rec.kind .. " " .. rec.hash .. " at " .. venue.id)
-        go_screen(which, "main")
+        notices[which] = ""
+        EXTRA.build_receipt(which, {
+            title = "Registration receipt",
+            lines = {
+                "Item: " .. rec.label,
+                "Type: " .. kind_label(rec.kind),
+                (if rec.kind == "boat" then "Slip no.: " else "Tail no.: ") .. tostring(rec.reg),
+                "Home: " .. venue.name,
+                "Fee paid: " .. format_money(fresh.fee),
+            },
+            footer = "Registered at " .. venue.short .. ".",
+        })
+        EXTRA.notify(EXTRA.app_title(which), "Registered " .. rec.label .. " (" .. tostring(rec.reg) .. ").")
+        EXTRA.try_phone_call(EXTRA.app_title(which), "Registration approved", 6)
+        vise.log("leonida_registry: registered " .. rec.kind .. " " .. rec.hash .. " at " .. venue.id .. " reg " .. tostring(rec.reg))
+        go_screen(which, "receipt", {})
         return
     elseif op == "move_home" then
         local rec = if action.id ~= nil then find_owned_record(which, action.id) else nil
@@ -3810,10 +4515,48 @@ local function process_pending_action()
             start_retrieve(which, action.id)
         end
         return
+    elseif op == "recover_vehicle" then
+        local rec = if action.id ~= nil then find_owned_record(which, action.id) else nil
+        if rec == nil or not rec.destroyed then
+            go_screen(which, "main")
+            return
+        end
+        local venue = venue_by_id(which, rec.home)
+        local fee = EXTRA.recovery_fee(rec)
+        local paid, err = charge_money(fee)
+        refresh_balances()
+        if not paid then
+            notices[which] = tostring(err or "Recovery failed.")
+            rebuild_rows(which)
+            return
+        end
+        rec.destroyed = false
+        mark_dirty()
+        notices[which] = ""
+        EXTRA.build_receipt(which, {
+            title = "Recovery receipt",
+            lines = {
+                "Item: " .. rec.label,
+                (if rec.kind == "boat" then "Slip no.: " else "Tail no.: ") .. tostring(rec.reg),
+                "Home: " .. (if venue ~= nil then venue.name else "Unknown"),
+                "Recovery fee: " .. format_money(fee),
+            },
+            footer = "Recovered and returned to storage.",
+        })
+        EXTRA.notify(EXTRA.app_title(which), "Recovered " .. rec.label .. " (" .. tostring(rec.reg) .. ").")
+        EXTRA.try_phone_call(EXTRA.app_title(which), "Recovery complete", 6)
+        vise.log("leonida_registry: recovered " .. rec.id .. " for " .. format_money(fee))
+        go_screen(which, "receipt", {})
+        return
     elseif op == "sell_vehicle" then
         local rec = if action.id ~= nil then find_owned_record(which, action.id) else nil
         if rec == nil then
             go_screen(which, "main")
+            return
+        end
+        if rec.destroyed then
+            notices[which] = "Recover it before selling."
+            rebuild_rows(which)
             return
         end
         local live = live_vehicles[rec.id]
@@ -3832,13 +4575,30 @@ local function process_pending_action()
             live_vehicles[rec.id] = nil
         end
         live_meta[rec.id] = nil
+        local label = rec.label
+        local reg = tostring(rec.reg or "-")
+        local kind = rec.kind
+        local home_venue = venue_by_id(which, rec.home)
         remove_record(rec.id)
         refund_money(refund)
         refresh_balances()
         mark_dirty()
-        notices[which] = "Sold " .. fit(rec.label, 18) .. " for " .. format_money(refund) .. "."
+        notices[which] = ""
+        EXTRA.build_receipt(which, {
+            title = "Sale receipt",
+            lines = {
+                "Item: " .. label,
+                "Type: " .. kind_label(kind),
+                (if kind == "boat" then "Slip no.: " else "Tail no.: ") .. reg,
+                "Refund: " .. format_money(refund),
+                "Removed from: " .. (if home_venue ~= nil then home_venue.short else "registry"),
+            },
+            footer = "Sold for 50% of the purchase price.",
+        })
+        EXTRA.notify(EXTRA.app_title(which), "Sold " .. label .. " for " .. format_money(refund) .. ".")
+        EXTRA.try_phone_call(EXTRA.app_title(which), "Sale completed", 6)
         vise.log("leonida_registry: sold " .. rec.id)
-        go_screen(which, "main")
+        go_screen(which, "receipt", {})
         return
     end
 end
@@ -3903,10 +4663,18 @@ serialize_view = function(which)
                     wallet_text = format_money(balances.wallet or 0),
                 })
             elseif style == "photo" then
+                local specs_out = {}
+                if type(row.specs) == "table" then
+                    for _, line in ipairs(row.specs) do
+                        table.insert(specs_out, tostring(line))
+                    end
+                end
                 table.insert(rows_out, {
                     kind = "photo",
                     image = web_url(row.image),
                     tag = tostring(row.tag or ""),
+                    spec_title = tostring(row.spec_title or ""),
+                    specs = specs_out,
                 })
             elseif style == "note" then
                 table.insert(rows_out, { kind = "note", label = tostring(row.label or "") })
@@ -4132,6 +4900,9 @@ vise.on_tick(function(dt)
         advance_spawn_job(step)
         update_airport_access(step)
         update_hangar_doors(step)
+        VEHICLE_GUARD.update_prompts(step)
+        VEHICLE_GUARD.update_fate(step)
+        EXTRA.update_phone_call(step)
         sync_map_layer(step)
 
         current_vehicle_timer -= step
@@ -4205,6 +4976,11 @@ vise.on_unload(function(reason)
         pcall(door_runtime.prompt.remove, door_runtime.prompt)
         door_runtime.prompt = nil
         door_runtime.prompt_text = nil
+    end
+    VEHICLE_GUARD.remove_prompt()
+    if EXTRA.call.id ~= nil and GameUI ~= nil and type(GameUI.phone) == "table" and type(GameUI.phone.call_end) == "function" then
+        pcall(GameUI.phone.call_end, EXTRA.call.id)
+        EXTRA.call.id = nil
     end
     if reason ~= "shutdown" then
         pcall(cleanup_map_layer)

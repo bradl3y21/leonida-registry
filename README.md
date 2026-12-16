@@ -15,10 +15,11 @@ Operation matches a normal GTA VI phone app:
 
 - **D-pad / arrow keys** move the highlighted row cursor (section headers, balance cards, notes, photos and info lines are skipped) and scroll the list to keep it in view
 - **A / Enter** selects the highlighted row (opens screens, confirms purchases, retrieves, toggles a chooser)
-- **Left / Right** change the focused chooser (`Hangar: < VCIA >`, `Hangar doors: < Closed / Open >`)
+- **Left / Right** change the focused chooser (`Hangar: < VCIA >`, `Hangar doors: < Closed / Open >`); on other rows they flip a photo card between the photo and its details card (clicking the photo does the same; the dots show the current page)
 - **B / Backspace** goes back one screen; on the app's main screen it closes the app and returns to the phone home grid
 - Putting the phone away closes the app and gives the handset its stock screen back
 - The footer shows the active phone's key caps (`ENTER`/`BKSP`, `A`/`B`, or `X`/`O`), sampled from the input device
+- In-world prompts: **F — OPEN HANGAR DOOR / CLOSE HANGAR DOOR** at VCIA Hangar 2, and **F — STORE AIRCRAFT / STORE HELICOPTER / STORE BOAT** beside one of your active spawned owned vehicles
 
 ## Requirements
 
@@ -41,7 +42,16 @@ The page handles only presentation and the highlight cursor. Every action is a r
 
 - Branded consumer-app headers (muted terracotta for Wing It, harbor teal with subdued pink lifebuoy for Berth Control) with **square opaque corners matching the handset screen**, soft warm/cool grey cards on tinted grey paper (a lower-glare palette that avoids the washed-out white the handset renders bright pages toward), a branded bank/cash balance card, pill chips, notice banners and a dark floating soft-key bar.
 - UI fonts: **Barlow** and **Barlow Condensed** (SIL Open Font License 1.1; license texts in `scripts/phone_kit/leonida_registry/fonts/`).
-- **Pictures in the app**: every catalogue row has a photo thumbnail of the actual aircraft/boat or hangar/marina; order, registration, owned-vehicle and sell screens show a full-width photo card with type tag and carousel dots of exactly what is being bought, registered, retrieved or sold. Photos are real GTA VI captures credited in `docs/image-credits.md`.
+- **Pictures in the app**: every catalogue row has a photo thumbnail of the actual aircraft/boat or hangar/marina; order, registration, owned-vehicle, sell and property screens show a full-width photo card with type tag and two-page dots — photo on page 1, a branded details/spec card on page 2 (tail/slip code, home, price, status). Photos are real GTA VI captures credited in `docs/image-credits.md`.
+- **Branded loading splash**: while the registry answers its first call, each app shows its icon, wordmark, tagline and a short progress bar instead of an empty page.
+
+## Native world polish
+
+- **Receipts & registration codes**: every purchase, registration, sale and recovery ends on a **receipt screen** with a reference (`LR-YYYY-NNNN`), in-game date/time, item/property, amount and home venue. Aircraft and helicopters get a tail number (`N472LR` style); boats get a slip code (`SL-4821` style). Codes live in the story-save ledger and are shown on the vehicle screen, sell screen and receipts (old saves are assigned stable codes on first load).
+- **Native notifications**: purchases, registrations, retrieval readiness, sales, recovery and destruction post a native HUD notification (the game's dark top-left tip box, e.g. `Wing It: Registration approved: Lapwing Mallard (N472LR).`). A native phone call-screen overlay is attempted when VISE reports a registered call screen; otherwise the HUD notification is used.
+- **Storing active vehicles**: walk up to an owned active spawned aircraft, helicopter or boat and press the world prompt **F — STORE AIRCRAFT / STORE HELICOPTER / STORE BOAT**; it returns to its home venue without waiting for another retrieval or the active-slot cap.
+- **Destruction recovery**: if an active owned vehicle disappears near you (destroyed), it is marked **Destroyed** in the registry and a notification shows the recovery fee. Open the vehicle in the app and choose **Recover vehicle** (10% of purchase price, minimum $250) to return it to storage; recovering is required before retrieving or selling it again.
+- **GPS on unowned venues**: the buy-property preview screen now has **Set GPS waypoint** too, so you can navigate to a hangar or marina before buying it.
 - **On the map**: owned hangars and berths get GTA VI-style map tiles (pink hangar, periwinkle anchor), and every owned aircraft/helicopter/boat gets a map blip too — live/spawned ones move with the vehicle, stored ones sit at their home venue. Map styles are parented to the game's safehouse style. Icons are custom GTA VI-style rounded tiles (`scripts/leonida_registry/map/*.png`): dark outline, muted pastel fill, black silhouette.
 - **Hangar doors (manual)**: doors are manual by default (`Closed`) so they never auto-open or cause stutter. Two ways to operate VCIA Hangar 2: (1) walk up to the door and press the on-screen world prompt (**F — OPEN HANGAR DOOR / CLOSE HANGAR DOOR**) beside the green doors; or (2) open the owned hangar in Wing It → **Hangar doors: Closed / Open**. Open holds the doors open even when you leave; Closed shuts them (and shuts a door left open even if you are away). Locked hangar doors (including the `0x01000001` flags on VCIA Hangar 2) are unlocked with `_REQUEST_SET_DOOR_FLAGS` before `_SET_DOOR_OPEN_RATIO`. VCIA's owned hangar is mapped to the real **Autograph Aviation Hangar 2** building and its two green `prop_am_door_hangar_04a` leaves; the neighboring hangar is left untouched.
 - **In-game clock** in GTA VI's 12-hour lowercase style (`2:32 pm`), read from the game's `clock` call.
@@ -52,7 +62,7 @@ The page handles only presentation and the highlight cursor. Every action is a r
 ### Via BOOTLEG's Mods page (once VISE is installed)
 
 1. Open **Mods → Advanced mod conveniences**
-2. Click **Choose ZIP** and pick `dist/leonida-registry-0.1.0.zip`
+2. Click **Choose ZIP** and pick `leonida-registry-0.1.1.zip` (download it from the GitHub Releases page, or run `build-mod.ps1` to create `dist/leonida-registry-0.1.1.zip`)
 3. Confirm the preview: root `scripts/` files go into VISE's scripts folder and root `plugins/` files (`phone-kit.asi`, `PhoneKit/phone-kit-host.exe`) go into VISE's plugins folder.
 
 ### Manually
@@ -94,7 +104,7 @@ Open the phone with the normal phone key, then choose **Wing It** or **Berth Con
 
 Costs are paid from the **bank first, then wallet**, with a split debit when needed, using `VISE::_ADD_CASH`. Balances are shown in the account card at the top of each app.
 
-**Live-testing prices:** because the test save has about $112k, `TEST_PRICE_SCALE = 0.02` scales every list price to 2% (rounded to $50; vehicles minimum $250, venues minimum $1,000) and registration fees follow the scaled price. Examples: Brian's Marina $2,400, Wild Hog Airfield $3,600, VCIA $13,000, Lapwing Mallard $6,000 (fee $300), P-996 LAZER $36,000 (fee $1,800). The original list prices remain in the tables and in `list_price`; set `TEST_PRICE_SCALE = 1.0`, `TEST_PRICE_MIN = 0`, `TEST_VENUE_MIN = 0`, `TEST_FEE_MIN = 0` in `scripts/leonida_registry.luau` to restore full prices.
+**Pricing:** public/new saves use the **full list prices** in the tables below and in `CATALOG`. Registration fees are 5% of the catalog price, rounded to $50 (minimum $100; unlisted models keep fixed fees of $150 boat / $300 helicopter / $500 plane). Saves created with the v0.1.0 test pricing are migrated automatically: a legacy ledger with vehicles/properties and no `S|` price line gets `S|0.02` and keeps the old 2% prices (rounded to $50; vehicles minimum $250, venues minimum $1,000 — e.g. Brian's Marina $2,400, Wild Hog Airfield $3,600, VCIA $13,000, Lapwing Mallard $6,000 with $300 fee, P-996 LAZER $36,000 with $1,800 fee). New saves write `S|1`. For local testing, set the `vise.storage` key `price_scale` to a number (for example `0.02`) to force a scale; it is read when the script loads/reloads. All original prices remain in `list_price`.
 
 ## Ownership & persistence
 
@@ -107,7 +117,7 @@ Costs are paid from the **bank first, then wallet**, with a split debit when nee
 
 Owning a hangar at an airport unlocks that airport as an aircraft home base and, like GTA V, suppresses the airport's trespass police response while you are inside that airport's perimeter. Leaving the perimeter or unloading the script restores normal police behavior.
 
-While inside an owned airport zone the mod applies the player police-ignore + everyone-ignore flags together with the `LAW::` per-ped law/police ignore and reaction-suppression flags (`_SET_ALL_LAW_IGNORE_PED`, `_SET_ALL_POLICE_IGNORE_PED`, `_SUPPRESS_LAW_REACTIONS_TO_PED`, `_SUPPRESS_LAW_DETECTION_FOR_PED`, `_SUPPRESS_WITNESS_REPORTS_FOR_PED`, `_SUPPRESS_WITNESSES_FOR_PED`, `_SET_ALL_PEDS_IGNORE_PED_CRIMES`) plus global wanted suppression (`_SET_WANTED_SUPPRESSED`). It also pins `PLAYER::SET_MAX_WANTED_LEVEL` to `0` while protected (original max restored on leaving), disables ambient police/airport radio reporting with `AUDIO::_SET_AMBIENT_POLICE_REPORTS_DISABLED`, and clears any wanted level raised while protected (`PLAYER::CLEAR_PLAYER_WANTED_LEVEL`, re-checked every 0.2 s). Airport zones use a wide `access_radius` (VCIA 1800 m — covers all five perimeter gates, Wild Hog 700 m, Seaplane Base 600 m, HJ Edwards 800 m, Hangar Services Vice 1000 m); if the game reports the player trespassing and an owned airport is within ~900 m of that radius, the zone also counts as inside. All flags are restored on leaving the zone and on script unload/reload.
+While inside an owned airport zone the mod applies the player police-ignore + everyone-ignore flags together with the `LAW::` per-ped law/police ignore and reaction-suppression flags (`_SET_ALL_LAW_IGNORE_PED`, `_SET_ALL_POLICE_IGNORE_PED`, `_SUPPRESS_LAW_REACTIONS_TO_PED`, `_SUPPRESS_LAW_DETECTION_FOR_PED`, `_SUPPRESS_WITNESS_REPORTS_FOR_PED`, `_SUPPRESS_WITNESSES_FOR_PED`, `_SET_ALL_PEDS_IGNORE_PED_CRIMES`) plus global wanted suppression (`_SET_WANTED_SUPPRESSED`). It also pins `PLAYER::SET_MAX_WANTED_LEVEL` to `0` while protected (original max restored on leaving), disables ambient police/airport radio reporting with `AUDIO::_SET_AMBIENT_POLICE_REPORTS_DISABLED`, and clears any wanted level raised while protected (`PLAYER::CLEAR_PLAYER_WANTED_LEVEL`, re-checked every 0.2 s). Airport zones use a wide `access_radius` (VCIA 1800 m — covers all six perimeter gates, Wild Hog 700 m, Seaplane Base 600 m, HJ Edwards 800 m, Hangar Services Vice 1000 m); if the game reports the player trespassing and an owned airport is within ~900 m of that radius, the zone also counts as inside. All flags are restored on leaving the zone and on script unload/reload.
 
 **Departure protection:** after leaving an owned airport in an owned plane or helicopter, law suppression stays active for as long as the player is in that owned aircraft (matched by model hash against the registry ledger) and for a 15 s grace period after exiting it; simply leaving the airport on foot/vehicle keeps a 10 s grace. This prevents the 4-star wanted level that previously appeared as a plane crossed the airport perimeter.
 
@@ -152,7 +162,7 @@ Marinas:
 | `harrison` | Harrison Harbor | $320,000 | 4 |
 | `vc_boat_storage` | V. C. Boat Storage | $350,000 | 4 |
 
-The table lists full list prices; with the live-testing scale (`TEST_PRICE_SCALE = 0.02`) the actual in-app prices are 2% of these rounded to $50 (e.g. Wild Hog $3,600, VCIA $13,000, Brian's $2,400). Venue coordinates and spawn points live in `AIRPORTS` and `MARINAS` at the top of `scripts/leonida_registry.luau`. They come from VISE's 1.0.2.1 Leonida POI catalog and may need small live calibration for clean tarmac/berth spawns.
+The table lists the full list prices used by new/public saves; legacy v0.1.0 test-priced saves keep 2% pricing via their `S|0.02` ledger line (e.g. Wild Hog $3,600, VCIA $13,000, Brian's $2,400). Venue coordinates and spawn points live in `AIRPORTS` and `MARINAS` at the top of `scripts/leonida_registry.luau`. They come from VISE's 1.0.2.1 Leonida POI catalog and may need small live calibration for clean tarmac/berth spawns.
 
 ## Catalog
 
@@ -166,7 +176,7 @@ A `0x2D3AD15FD56BCBC0` (Voyager, a Willard camping trailer) and `0x36D5B35F2DB4D
 
 ## Current status / known limits
 
-- **v0.1.0** uses the safe mod-owned ledger + `VISE::_CREATE_VEHICLE` spawning path. It does **not** call the undocumented stored-vehicle natives yet.
+- **v0.1.1** uses the safe mod-owned ledger + `VISE::_CREATE_VEHICLE` spawning path. It does **not** call the undocumented stored-vehicle natives yet.
 - Strong engine evidence suggests GTA VI already has generic stored/parked vehicle machinery (`PLAYER::_HAS_PLAYER_STORED_CURRENT_VEHICLE`, `PLAYER::_TRIGGER_PLAYER_STORED_VEHICLE_REQUEST`, `VEHICLE::_SET_VEHICLE_PARKED`, `VEHICLE::_STORE_VEHICLE_STATE`, `VEHICLE::_ADD_VEHICLE_TO_STORED_VEHICLES`, `TASK::_TASK_VEHICLE_STORAGE_INTERACTION`, etc.). These are unnamed / medium-confidence reverse-engineered signatures and need a backed-up live-save probe before being enabled; this is the intended **v0.2 experiment**.
 - phone-kit's WebView2 host uses roughly 300–500 MB of memory once an app has been opened, and updates the phone page at up to 30 fps (only when the page changes).
 - VISE adds at most 8 home tiles in total across mods; Leonida Registry uses 2.
@@ -188,10 +198,11 @@ Leonida Registry is a free, unofficial fan modification. It is not affiliated wi
 
 ## Validation
 
+- `luau-compile --binary scripts/leonida_registry.luau` — clean (0 compile errors)
 - `validate-luau-scripts.py --strict --check scripts/leonida_registry.luau` — **0 errors, 0 warnings**
-- `luau-analyze` syntax check clean (only the expected `vise` host global)
-- phone-kit host offline render (`phone-kit-host.exe --render ...`) of the app pages at 690 × 1206 covering main, order/buy, property, vehicle, choice change and d-pad focus movement
-- Live BOOTLEG smoke test: see `docs/live-testing.md` for the current run result
+- `node --check scripts/phone_kit/leonida_registry/app.js` — clean
+- phone-kit host offline render (`phone-kit-host.exe --render ...`) of the app pages at 690 × 1206 covering main, order/buy, property, vehicle, choice change, d-pad focus movement, splash and photo/spec card
+- Live BOOTLEG smoke tests (probes 90–96): pricing migration, receipts/codes, native notifications, unowned-venue GPS, retrieval toast and legacy-price refunds — see `docs/live-testing.md`
 
 ## Files
 
@@ -230,5 +241,5 @@ scripts/phone_kit/leonida_registry/icons/*.png
 scripts/phone_kit/leonida_registry/photos/vehicles/*.jpg, thumbs/*.jpg
 scripts/phone_kit/leonida_registry/photos/venues/*.jpg, thumbs/*.jpg
 scripts/phone_kit/leonida_registry/photos/masks/*.png
-dist/leonida-registry-0.1.0.zip   (built by build-mod.ps1; distributed via GitHub Releases)
+dist/leonida-registry-0.1.1.zip   (built by build-mod.ps1; distributed via GitHub Releases)
 ```

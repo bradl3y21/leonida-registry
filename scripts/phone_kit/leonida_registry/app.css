@@ -133,8 +133,23 @@ html, body {
   font-weight: 700; font-size: 8px; letter-spacing: 0.45px;
 }
 .row.photo .dots { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); display: flex; gap: 5px; }
-.row.photo .dots i { width: 3.5px; height: 3.5px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,0.24); opacity: 0.5; }
-.row.photo .dots i:first-child { opacity: 0.96; }
+.row.photo .dots i { width: 3.5px; height: 3.5px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,0.24); opacity: 0.46; transition: opacity 120ms ease, width 120ms ease; }
+.row.photo .dots i.active { opacity: 0.98; width: 10px; border-radius: 999px; }
+.row.photo.has-pages { cursor: pointer; }
+.spec-panel {
+  width: 100%; height: 100%; padding: 26px 14px 16px;
+  display: flex; flex-direction: column; justify-content: center; gap: 8px;
+  background: linear-gradient(135deg, var(--brand-fill) 0%, color-mix(in srgb, var(--brand-fill) 62%, #121b2a) 100%);
+  color: #fff;
+}
+.spec-title { font-family: "Barlow Condensed", "Barlow", sans-serif; font-weight: 700; font-size: 18px; line-height: 1.05; letter-spacing: 0.25px; text-transform: uppercase; }
+.spec-list { display: flex; flex-direction: column; gap: 5px; }
+.spec-line {
+  font-weight: 600; font-size: 11px; line-height: 1.2; opacity: 0.94;
+  padding-bottom: 4px; border-bottom: 1px solid rgba(255,255,255,0.16);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.spec-line:last-child { border-bottom: none; padding-bottom: 0; }
 
 /* ---- selectable action rows --------------------------------------------------------- */
 button.row.action {
@@ -195,3 +210,25 @@ button.row.action:focus { outline: none; }
 
 /* Loading placeholder */
 .row.skeleton { height: 34px; border-radius: 10px; background: var(--soft); opacity: 0.8; margin-bottom: 4px; }
+
+/* Branded app splash while the registry answers the first call. */
+.splash {
+  height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 7px; padding: 4px 24px 34px; text-align: center; color: var(--ink);
+}
+.splash-mark {
+  width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--brand-fill); box-shadow: 0 7px 16px rgba(15, 23, 36, 0.22);
+  margin-bottom: 6px;
+}
+.splash-icon { width: 64px; height: 64px; border-radius: 50%; display: block; }
+.splash-title { font-weight: 800; font-size: 22px; line-height: 1.1; letter-spacing: -0.2px; }
+.splash-sub { font-weight: 600; font-size: 12px; line-height: 1.2; color: var(--muted); }
+.splash-bar { width: 116px; height: 4px; border-radius: 999px; background: var(--soft); overflow: hidden; margin-top: 12px; }
+.splash-bar i { display: block; width: 42%; height: 100%; border-radius: inherit; background: var(--brand-fill); animation: splash-slide 1.1s ease-in-out infinite; }
+.splash-note { font-weight: 600; font-size: 10.5px; letter-spacing: 0.2px; color: var(--muted); }
+@keyframes splash-slide {
+  0% { transform: translateX(-10%); }
+  50% { transform: translateX(155%); }
+  100% { transform: translateX(-10%); }
+}

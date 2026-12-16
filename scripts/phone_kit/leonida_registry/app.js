@@ -21,7 +21,7 @@
 
   const PREVIEW = window.__LR_PREVIEW__ || null;
   const $ = (id) => document.getElementById(id);
-  const state = { view: null, json: '', selectedRow: null, busy: false, started: false };
+  const state = { view: null, json: '', selectedRow: null, busy: false, started: false, carouselPage: 0 };
 
   function call(fn, ...args) {
     if (PREVIEW && typeof PREVIEW.call === 'function') return PREVIEW.call(fn, args);
@@ -44,6 +44,26 @@
     $('tagline').textContent = ART.tagline;
     $('rolebadge').textContent = ART.badge;
     document.title = ART.title;
+  }
+
+  function showSplash() {
+    const body = $('body');
+    if (!body) return;
+    const wrap = el('div', 'splash');
+    const mark = el('div', 'splash-mark');
+    const icon = el('img', 'splash-icon');
+    icon.src = ART.icon || '';
+    icon.alt = '';
+    icon.draggable = false;
+    mark.appendChild(icon);
+    wrap.appendChild(mark);
+    wrap.appendChild(el('div', 'splash-title', ART.title || ''));
+    wrap.appendChild(el('div', 'splash-sub', ART.tagline || ''));
+    const bar = el('div', 'splash-bar');
+    bar.appendChild(el('i'));
+    wrap.appendChild(bar);
+    wrap.appendChild(el('div', 'splash-note', 'Opening your registry...'));
+    body.replaceChildren(wrap);
   }
 
   function rowButton(row, index, targetRow) {
@@ -105,17 +125,35 @@
         return n;
       }
       case 'photo': {
-        const n = el('div', 'row photo');
-        const img = el('img');
-        img.src = row.image || '';
-        img.alt = '';
-        img.draggable = false;
-        n.appendChild(img);
+        const specs = Array.isArray(row.specs) ? row.specs.filter((x) => typeof x === 'string' && x !== '') : [];
+        const pages = specs.length > 0 ? 2 : 1;
+        const page = Math.min(state.carouselPage, pages - 1);
+        const n = el('div', 'row photo' + (pages > 1 ? ' has-pages' : ''));
+        if (page === 0) {
+          const img = el('img');
+          img.src = row.image || '';
+          img.alt = '';
+          img.draggable = false;
+          n.appendChild(img);
+        } else {
+          const card = el('div', 'spec-panel');
+          const title = row.spec_title ? String(row.spec_title) : '';
+          if (title) card.appendChild(el('div', 'spec-title', title));
+          const lines = specs.filter((line, i) => !(i === 0 && title && line.toLowerCase() === title.toLowerCase()));
+          const list = el('div', 'spec-list');
+          for (let i = 0; i < lines.length; i++) {
+            list.appendChild(el('div', 'spec-line', lines[i]));
+          }
+          card.appendChild(list);
+          n.appendChild(card);
+        }
         if (row.tag) n.appendChild(el('span', 'tag', String(row.tag).toUpperCase()));
         const dots = el('div', 'dots');
-        dots.appendChild(el('i'));
-        dots.appendChild(el('i'));
-        dots.appendChild(el('i'));
+        for (let i = 0; i < pages; i++) {
+          const dot = el('i');
+          if (i === page) dot.classList.add('active');
+          dots.appendChild(dot);
+        }
         n.appendChild(dots);
         return n;
       }
@@ -143,7 +181,10 @@
       state.view = view;
       return;
     }
-    if (state.view && view.screen !== state.view.screen) state.selectedRow = null;
+    if (state.view && view.screen !== state.view.screen) {
+      state.selectedRow = null;
+      state.carouselPage = 0;
+    }
     state.view = view;
     state.json = nextJson;
 
@@ -213,15 +254,33 @@
     if (elNow && elNow.dataset && elNow.dataset.row !== undefined) state.selectedRow = Number(elNow.dataset.row);
   });
 
+  function toggleCarousel() {
+    if (!state.view) return false;
+    const rows = state.view.rows || [];
+    const hasSpecs = rows.some((r) => r && r.kind === 'photo' && Array.isArray(r.specs) && r.specs.length > 0);
+    if (!hasSpecs) return false;
+    state.carouselPage = state.carouselPage === 0 ? 1 : 0;
+    render(state.view, true);
+    return true;
+  }
+
   phone.on('pad', (button, repeat) => {
     if (button !== 'left' && button !== 'right') return;
     const elNow = focusedRow();
-    if (!elNow || elNow.dataset.choice === undefined) return;
-    // Luau row arrays are 1-based; data-row is the 0-based DOM index.
-    act('registry.change', Number(elNow.dataset.row) + 1, button === 'left' ? -1 : 1);
+    if (elNow && elNow.dataset && elNow.dataset.choice !== undefined) {
+      // Luau row arrays are 1-based; data-row is the 0-based DOM index.
+      act('registry.change', Number(elNow.dataset.row) + 1, button === 'left' ? -1 : 1);
+      return;
+    }
+    toggleCarousel();
   });
 
   document.addEventListener('click', (e) => {
+    const photo = e.target.closest ? e.target.closest('.row.photo.has-pages') : null;
+    if (photo) {
+      toggleCarousel();
+      return;
+    }
     const b = e.target.closest ? e.target.closest('button.row.action') : null;
     if (!b || !b.dataset || b.dataset.row === undefined) return;
     const idx = Number(b.dataset.row) + 1; // Luau rows are 1-based
@@ -261,6 +320,7 @@
     if (state.started) return;
     state.started = true;
     buildHeader();
+    showSplash();
     tickClock();
     setInterval(tickClock, 5000);
     try {
