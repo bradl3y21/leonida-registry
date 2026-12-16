@@ -1621,6 +1621,42 @@ local function stored_vehicle_position(venue, slot_index, kind)
     return venue.x + math.cos(angle) * radius, venue.y + math.sin(angle) * radius, venue.z + 1.0
 end
 
+-- Move live owned aircraft/boat blips every frame (not only on the 0.4 s map sync) so fast
+-- vehicles never leave a lagging/trailing blip on the radar and pause map. Entity-attached
+-- BLIP_ADD_FOR_ENTITY blips are not reliable on 1.0.2.1 (probe97 returned no blip).
+local function sync_live_vehicle_blips()
+    if map_layer.disabled or not map_layer.ready or not vise.native.available() then
+        return
+    end
+    for rec_id, handle in pairs(live_vehicles) do
+        local entry = map_layer.blips["vehicle:" .. rec_id]
+        if entry ~= nil and handle ~= nil and entity_exists(handle) then
+            local ok_c, cx, cy, cz = pcall(vise.native.call, "ENTITY::GET_ENTITY_COORDS", "h,b->v3", handle, true)
+            if ok_c and type(cx) == "number" and type(cy) == "number" and type(cz) == "number" then
+                local dx = entry.x - cx
+                local dy = entry.y - cy
+                local dz = entry.z - cz
+                if dx * dx + dy * dy + dz * dz > 0.0001 then
+                    local ok = pcall(
+                        vise.native.call,
+                        "MAP::SET_BLIP_COORDS",
+                        "i32,v3->b",
+                        entry.id,
+                        cx,
+                        cy,
+                        cz
+                    )
+                    if ok then
+                        entry.x = cx
+                        entry.y = cy
+                        entry.z = cz
+                    end
+                end
+            end
+        end
+    end
+end
+
 local function sync_map_layer(dt)
     if type(GameUI) == "table" and type(GameUI.update) == "function" then
         pcall(GameUI.update)
@@ -1628,6 +1664,7 @@ local function sync_map_layer(dt)
     if map_layer.disabled then
         return
     end
+    sync_live_vehicle_blips()
     map_layer.next_init -= dt
     map_layer.sync_timer -= dt
     if map_layer.sync_timer > 0.0 then
@@ -1760,6 +1797,7 @@ local function sync_map_layer(dt)
     end
 end
 
+
 -- ---------------------------------------------------------------------------
 -- Hangar doors: walk the world-door registry, find hangar door objects at
 -- owned airports, then unlock and open/close them on demand.
@@ -1803,6 +1841,7 @@ local door_runtime = {
     prompt = nil,
     prompt_text = nil,
     prompt_failed_at = -100.0,
+    travel_seconds = 5.5,
 }
 local airport_gate_runtime = {}
 
@@ -2060,6 +2099,9 @@ local function scan_hangar_doors_for(venue)
                                             last_unlock = -100.0,
                                             skipped = false,
                                             logged_target = nil,
+                                            commanded = nil,
+                                            ratio_target = nil,
+                                            ramping = false,
                                         }
                                     end
                                 end
@@ -2098,6 +2140,9 @@ local function known_doors_for(venue)
             logged_target = nil,
             known = true,
             locked = d.locked == true,
+            commanded = nil,
+            ratio_target = nil,
+            ramping = false,
         }
     end
     return out
@@ -2180,35 +2225,74 @@ local function apply_hangar_door(rec, want_open, now)
             rec.last_ratio_change = now
         end
     end
-    if rec.target == target then
-        if ratio ~= nil and math.abs(ratio - target) <= 0.12 then
-            return false
-        end
-        -- If the door is still physically swinging, never re-issue the setter: mode 2
-        -- restarts the physics and a slow/heavy hangar leaf would never finish opening.
-        if ratio ~= nil and rec.last_ratio_change ~= nil and now - rec.last_ratio_change < 6.0 then
-            return false
-        end
-        if now - (rec.last_set or -100.0) < 6.0 then
-            return false
-        end
+    if rec.commanded == nil then
+        rec.commanded = if ratio ~= nil then math.clamp(ratio, -1.0, 1.0) else 0.0
     end
-    pcall(
-        vise.native.call,
-        "OBJECT::_SET_DOOR_OPEN_RATIO",
-        "u64,f32,b,i32->",
-        rec.id_hex,
-        target,
-        false,
-        2
-    )
-    rec.target = target
-    rec.last_set = now
-    if rec.logged_target ~= target then
-        rec.logged_target = target
-        return true
+    if rec.ratio_target ~= target then
+        -- Drive the heavy leaf gradually over door_runtime.travel_seconds instead of
+        -- snapping the whole target in one call (which opens the big hangar leaf in ~1.5 s).
+        rec.ratio_target = target
+        rec.target = target
+        rec.ramping = math.abs(rec.commanded - target) > 0.001
+        rec.last_set = now
+        if not rec.ramping then
+            pcall(
+                vise.native.call,
+                "OBJECT::_SET_DOOR_OPEN_RATIO",
+                "u64,f32,b,i32->",
+                rec.id_hex,
+                target,
+                false,
+                2
+            )
+        end
+        if rec.logged_target ~= target then
+            rec.logged_target = target
+            return true
+        end
     end
     return false
+end
+
+function door_runtime.update_ramps(dt)
+    local step = dt / (door_runtime.travel_seconds or 5.5)
+    if step <= 0.0 then
+        return
+    end
+    for _, venue in ipairs(AIRPORTS) do
+        if ledger.props.aero[venue.id] then
+            local dst = door_runtime.discovered[venue.id]
+            if dst ~= nil then
+                for _, rec in pairs(dst) do
+                    if rec.ramping then
+                        local goal = rec.ratio_target or rec.target or rec.commanded or 0.0
+                        local cur = rec.commanded or 0.0
+                        if cur < goal then
+                            cur = math.min(goal, cur + step)
+                        elseif cur > goal then
+                            cur = math.max(goal, cur - step)
+                        else
+                            cur = goal
+                        end
+                        rec.commanded = cur
+                        pcall(
+                            vise.native.call,
+                            "OBJECT::_SET_DOOR_OPEN_RATIO",
+                            "u64,f32,b,i32->",
+                            rec.id_hex,
+                            cur,
+                            false,
+                            2
+                        )
+                        if math.abs(cur - goal) <= 0.0001 then
+                            rec.ramping = false
+                            rec.commanded = goal
+                        end
+                    end
+                end
+            end
+        end
+    end
 end
 
 local function door_mode_name(venue_id)
@@ -2387,6 +2471,7 @@ local function update_hangar_doors(dt)
     if type(vise.memory) ~= "table" or type(vise.memory.read) ~= "function" or not vise.native.available() then
         return
     end
+    door_runtime.update_ramps(dt)
     door_runtime.next_base_try -= dt
     door_runtime.control_timer -= dt
     if door_runtime.control_timer > 0.0 then

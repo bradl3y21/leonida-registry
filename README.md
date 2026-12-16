@@ -52,8 +52,8 @@ The page handles only presentation and the highlight cursor. Every action is a r
 - **Storing active vehicles**: walk up to an owned active spawned aircraft, helicopter or boat and press the world prompt **F — STORE AIRCRAFT / STORE HELICOPTER / STORE BOAT**; it returns to its home venue without waiting for another retrieval or the active-slot cap.
 - **Destruction recovery**: if an active owned vehicle disappears near you (destroyed), it is marked **Destroyed** in the registry and a notification shows the recovery fee. Open the vehicle in the app and choose **Recover vehicle** (10% of purchase price, minimum $250) to return it to storage; recovering is required before retrieving or selling it again.
 - **GPS on unowned venues**: the buy-property preview screen now has **Set GPS waypoint** too, so you can navigate to a hangar or marina before buying it.
-- **On the map**: owned hangars and berths get GTA VI-style map tiles (pink hangar, periwinkle anchor), and every owned aircraft/helicopter/boat gets a map blip too — live/spawned ones move with the vehicle, stored ones sit at their home venue. Map styles are parented to the game's safehouse style. Icons are custom GTA VI-style rounded tiles (`scripts/leonida_registry/map/*.png`): dark outline, muted pastel fill, black silhouette.
-- **Hangar doors (manual)**: doors are manual by default (`Closed`) so they never auto-open or cause stutter. Two ways to operate VCIA Hangar 2: (1) walk up to the door and press the on-screen world prompt (**F — OPEN HANGAR DOOR / CLOSE HANGAR DOOR**) beside the green doors; or (2) open the owned hangar in Wing It → **Hangar doors: Closed / Open**. Open holds the doors open even when you leave; Closed shuts them (and shuts a door left open even if you are away). Locked hangar doors (including the `0x01000001` flags on VCIA Hangar 2) are unlocked with `_REQUEST_SET_DOOR_FLAGS` before `_SET_DOOR_OPEN_RATIO`. VCIA's owned hangar is mapped to the real **Autograph Aviation Hangar 2** building and its two green `prop_am_door_hangar_04a` leaves; the neighboring hangar is left untouched.
+- **On the map**: owned hangars and berths get GTA VI-style map tiles (pink hangar, periwinkle anchor), and every owned aircraft/helicopter/boat gets a map blip too — live/spawned ones are tracked with `MAP::SET_BLIP_COORDS` every frame (no 0.4 s sync lag, so fast planes and boats no longer trail behind their blips), stored ones sit at their home venue. Entity-attached blips (`BLIP_ADD_FOR_ENTITY`) are not reliable on 1.0.2.1 (probe97 returned no blip). Map styles are parented to the game's safehouse style. Icons are custom GTA VI-style rounded tiles (`scripts/leonida_registry/map/*.png`): dark outline, muted pastel fill, black silhouette.
+- **Hangar doors (manual, heavy speed)**: doors are manual by default (`Closed`) so they never auto-open or cause stutter. Two ways to operate VCIA Hangar 2: (1) walk up to the door and press the on-screen world prompt (**F — OPEN HANGAR DOOR / CLOSE HANGAR DOOR**) beside the green doors; or (2) open the owned hangar in Wing It → **Hangar doors: Closed / Open**. The leaves travel over about **5.5 s** (the mod ramps the door target smoothly each tick instead of snapping it in one call, which previously opened them in ~1.5 s) and close at the same heavy pace. Open holds the doors open even when you leave; Closed shuts them (and shuts a door left open even if you are away). Locked hangar doors (including the `0x01000001` flags on VCIA Hangar 2) are unlocked with `_REQUEST_SET_DOOR_FLAGS` before `_SET_DOOR_OPEN_RATIO`. VCIA's owned hangar is mapped to the real **Autograph Aviation Hangar 2** building and its two green `prop_am_door_hangar_04a` leaves; the neighboring hangar is left untouched.
 - **In-game clock** in GTA VI's 12-hour lowercase style (`2:32 pm`), read from the game's `clock` call.
 - Design research and mockups: `docs/gta6-app-research.md`, `docs/mockup.html`, `docs/mockup-*.png` (the visual design is unchanged; the mockup's 336 × 524 screen is now scaled to phone-kit's 345 × 603 handset page).
 
@@ -62,7 +62,7 @@ The page handles only presentation and the highlight cursor. Every action is a r
 ### Via BOOTLEG's Mods page (once VISE is installed)
 
 1. Open **Mods → Advanced mod conveniences**
-2. Click **Choose ZIP** and pick `leonida-registry-0.1.1.zip` (download it from the GitHub Releases page, or run `build-mod.ps1` to create `dist/leonida-registry-0.1.1.zip`)
+2. Click **Choose ZIP** and pick `leonida-registry-0.1.2.zip` (download it from the GitHub Releases page, or run `build-mod.ps1` to create `dist/leonida-registry-0.1.2.zip`)
 3. Confirm the preview: root `scripts/` files go into VISE's scripts folder and root `plugins/` files (`phone-kit.asi`, `PhoneKit/phone-kit-host.exe`) go into VISE's plugins folder.
 
 ### Manually
@@ -176,7 +176,7 @@ A `0x2D3AD15FD56BCBC0` (Voyager, a Willard camping trailer) and `0x36D5B35F2DB4D
 
 ## Current status / known limits
 
-- **v0.1.1** uses the safe mod-owned ledger + `VISE::_CREATE_VEHICLE` spawning path. It does **not** call the undocumented stored-vehicle natives yet.
+- **v0.1.2** uses the safe mod-owned ledger + `VISE::_CREATE_VEHICLE` spawning path. It does **not** call the undocumented stored-vehicle natives yet.
 - Strong engine evidence suggests GTA VI already has generic stored/parked vehicle machinery (`PLAYER::_HAS_PLAYER_STORED_CURRENT_VEHICLE`, `PLAYER::_TRIGGER_PLAYER_STORED_VEHICLE_REQUEST`, `VEHICLE::_SET_VEHICLE_PARKED`, `VEHICLE::_STORE_VEHICLE_STATE`, `VEHICLE::_ADD_VEHICLE_TO_STORED_VEHICLES`, `TASK::_TASK_VEHICLE_STORAGE_INTERACTION`, etc.). These are unnamed / medium-confidence reverse-engineered signatures and need a backed-up live-save probe before being enabled; this is the intended **v0.2 experiment**.
 - phone-kit's WebView2 host uses roughly 300–500 MB of memory once an app has been opened, and updates the phone page at up to 30 fps (only when the page changes).
 - VISE adds at most 8 home tiles in total across mods; Leonida Registry uses 2.
@@ -241,5 +241,5 @@ scripts/phone_kit/leonida_registry/icons/*.png
 scripts/phone_kit/leonida_registry/photos/vehicles/*.jpg, thumbs/*.jpg
 scripts/phone_kit/leonida_registry/photos/venues/*.jpg, thumbs/*.jpg
 scripts/phone_kit/leonida_registry/photos/masks/*.png
-dist/leonida-registry-0.1.1.zip   (built by build-mod.ps1; distributed via GitHub Releases)
+dist/leonida-registry-0.1.2.zip   (built by build-mod.ps1; distributed via GitHub Releases)
 ```
