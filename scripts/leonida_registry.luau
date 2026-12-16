@@ -545,6 +545,200 @@ local ledger = {
     price_scale = PRICE.full,
 }
 
+-- ---------------------------------------------------------------------------
+-- v0.2 aircraft / boat workshop: paints, factory body/livery styles, tuning
+-- ---------------------------------------------------------------------------
+local CUSTOM = {
+    palette = {
+        { name = "Factory", r = nil, g = nil, b = nil },
+        { name = "Vice Pink", r = 255, g = 35, b = 136 },
+        { name = "Sunset Orange", r = 255, g = 120, b = 40 },
+        { name = "Ocean Teal", r = 20, g = 180, b = 200 },
+        { name = "Cobalt Blue", r = 30, g = 80, b = 200 },
+        { name = "Emerald", r = 20, g = 138, b = 82 },
+        { name = "Rosso Red", r = 200, g = 29, b = 37 },
+        { name = "Midnight", r = 26, g = 34, b = 51 },
+        { name = "Pearl White", r = 244, g = 240, b = 233 },
+        { name = "Gold", r = 220, g = 178, b = 69 },
+        { name = "Violet", r = 128, g = 60, b = 200 },
+        { name = "Lime", r = 120, g = 220, b = 40 },
+        { name = "Graphite", r = 70, g = 74, b = 80 },
+    },
+    power = {
+        { label = "Stock", mult = 1.00, price = 0 },
+        { label = "Stage 1 +15%", mult = 1.15, price = 4000 },
+        { label = "Stage 2 +30%", mult = 1.30, price = 9000 },
+        { label = "Stage 3 +50%", mult = 1.50, price = 16000 },
+    },
+    speed = {
+        { label = "Stock", pct = 0.0, price = 0 },
+        { label = "Stage 1 +10%", pct = 10.0, price = 4000 },
+        { label = "Stage 2 +20%", pct = 20.0, price = 9000 },
+        { label = "Stage 3 +35%", pct = 35.0, price = 16000 },
+    },
+    respray_price = 2500,
+    style_price = 6000,
+    nitro_price = 7500,
+    pending = {},
+    paint_cache = {},
+}
+
+function CUSTOM.price(base)
+    return PRICE.scale(base, 100, ledger.price_scale)
+end
+
+function CUSTOM.defaults(rec)
+    if rec == nil then
+        return
+    end
+    rec.paint_primary = math.clamp(math.floor(tonumber(rec.paint_primary) or 1), 1, #CUSTOM.palette)
+    rec.paint_secondary = math.clamp(math.floor(tonumber(rec.paint_secondary) or 1), 1, #CUSTOM.palette)
+    rec.preset_hash = math.floor(tonumber(rec.preset_hash) or 0)
+    rec.power_lvl = math.clamp(math.floor(tonumber(rec.power_lvl) or 0), 0, #CUSTOM.power - 1)
+    rec.speed_lvl = math.clamp(math.floor(tonumber(rec.speed_lvl) or 0), 0, #CUSTOM.speed - 1)
+    rec.nitro_lvl = if (tonumber(rec.nitro_lvl) or 0) > 0 then 1 else 0
+end
+
+function CUSTOM.has_saved(rec)
+    if rec == nil then
+        return false
+    end
+    return (tonumber(rec.paint_primary) or 1) ~= 1
+        or (tonumber(rec.paint_secondary) or 1) ~= 1
+        or (tonumber(rec.preset_hash) or 0) ~= 0
+        or (tonumber(rec.power_lvl) or 0) ~= 0
+        or (tonumber(rec.speed_lvl) or 0) ~= 0
+        or (tonumber(rec.nitro_lvl) or 0) ~= 0
+end
+
+function CUSTOM.encode_token(rec)
+    if not CUSTOM.has_saved(rec) then
+        return ""
+    end
+    return string.format(
+        "M=%d,%d,%08X,%d,%d,%d",
+        math.floor(tonumber(rec.paint_primary) or 1),
+        math.floor(tonumber(rec.paint_secondary) or 1),
+        math.floor(tonumber(rec.preset_hash) or 0),
+        math.floor(tonumber(rec.power_lvl) or 0),
+        math.floor(tonumber(rec.speed_lvl) or 0),
+        math.floor(tonumber(rec.nitro_lvl) or 0)
+    )
+end
+
+function CUSTOM.decode_token(rec, token)
+    if rec == nil or type(token) ~= "string" or string.sub(token, 1, 2) ~= "M=" then
+        return
+    end
+    local f = split_text(string.sub(token, 3), ",")
+    rec.paint_primary = tonumber(f[1]) or 1
+    rec.paint_secondary = tonumber(f[2]) or 1
+    if f[3] ~= nil and f[3] ~= "" then
+        rec.preset_hash = tonumber(f[3], 16) or 0
+    end
+    rec.power_lvl = tonumber(f[4]) or 0
+    rec.speed_lvl = tonumber(f[5]) or 0
+    rec.nitro_lvl = tonumber(f[6]) or 0
+    CUSTOM.defaults(rec)
+end
+
+function CUSTOM.paint_text(rec)
+    local p1 = CUSTOM.palette[math.clamp(math.floor(tonumber(rec.paint_primary) or 1), 1, #CUSTOM.palette)]
+    local p2 = CUSTOM.palette[math.clamp(math.floor(tonumber(rec.paint_secondary) or 1), 1, #CUSTOM.palette)]
+    if p1.name == "Factory" and p2.name == "Factory" then
+        return "Factory finish"
+    end
+    return p1.name .. " / " .. p2.name
+end
+
+function CUSTOM.style_text(rec)
+    if (tonumber(rec.preset_hash) or 0) ~= 0 then
+        return "Custom body & livery kit"
+    end
+    return "Factory body & livery"
+end
+
+function CUSTOM.tuning_text(rec)
+    local parts = {}
+    local pw = math.floor(tonumber(rec.power_lvl) or 0)
+    local sp = math.floor(tonumber(rec.speed_lvl) or 0)
+    if pw > 0 then
+        table.insert(parts, "Power S" .. tostring(pw))
+    end
+    if sp > 0 then
+        table.insert(parts, "Top speed S" .. tostring(sp))
+    end
+    if (tonumber(rec.nitro_lvl) or 0) > 0 then
+        table.insert(parts, "Nitrous")
+    end
+    if #parts == 0 then
+        return "Stock tuning"
+    end
+    return table.concat(parts, ", ")
+end
+
+function CUSTOM.draft_from(rec)
+    CUSTOM.defaults(rec)
+    return {
+        primary = rec.paint_primary,
+        secondary = rec.paint_secondary,
+        preset_hash = rec.preset_hash,
+        power = rec.power_lvl,
+        speed = rec.speed_lvl,
+        nitro = rec.nitro_lvl,
+    }
+end
+
+function CUSTOM.has_changes(rec, draft)
+    CUSTOM.defaults(rec)
+    return draft.primary ~= rec.paint_primary
+        or draft.secondary ~= rec.paint_secondary
+        or (draft.preset_hash or 0) ~= rec.preset_hash
+        or draft.power ~= rec.power_lvl
+        or draft.speed ~= rec.speed_lvl
+        or draft.nitro ~= rec.nitro_lvl
+end
+
+function CUSTOM.total_cost(rec, draft)
+    CUSTOM.defaults(rec)
+    local cost = 0
+    if draft.primary ~= rec.paint_primary or draft.secondary ~= rec.paint_secondary then
+        cost += CUSTOM.price(CUSTOM.respray_price)
+    end
+    local new_preset = math.floor(tonumber(draft.preset_hash) or 0)
+    if new_preset ~= rec.preset_hash and new_preset ~= 0 then
+        cost += CUSTOM.price(CUSTOM.style_price)
+    end
+    if draft.power > rec.power_lvl then
+        local old_t = CUSTOM.power[rec.power_lvl + 1]
+        local new_t = CUSTOM.power[draft.power + 1]
+        cost += CUSTOM.price((new_t.price or 0) - (old_t.price or 0))
+    end
+    if draft.speed > rec.speed_lvl then
+        local old_t = CUSTOM.speed[rec.speed_lvl + 1]
+        local new_t = CUSTOM.speed[draft.speed + 1]
+        cost += CUSTOM.price((new_t.price or 0) - (old_t.price or 0))
+    end
+    if draft.nitro > rec.nitro_lvl then
+        cost += CUSTOM.price(CUSTOM.nitro_price)
+    end
+    return math.max(0, cost)
+end
+
+function CUSTOM.preset_label(presets, preset_hash)
+    if preset_hash == 0 then
+        return "Factory"
+    end
+    if type(presets) == "table" then
+        for i, ph in ipairs(presets) do
+            if ph == preset_hash then
+                return "Style " .. tostring(i)
+            end
+        end
+    end
+    return "Saved style"
+end
+
 -- Forward declarations shared by persistence and UI code.
 local apps = {}
 local views = {
@@ -569,7 +763,7 @@ local function find_catalog_entry(id)
 end
 
 local function make_record(entry, home)
-    return {
+    local rec = {
         id = entry.id,
         catalog_id = entry.id,
         kind = entry.kind,
@@ -580,6 +774,8 @@ local function make_record(entry, home)
         reg = nil,
         destroyed = false,
     }
+    CUSTOM.defaults(rec)
+    return rec
 end
 
 function REG.used()
@@ -651,8 +847,10 @@ local function encode_ledger()
     for _, rec in ipairs(ledger.vehicles) do
         local reg = tostring(rec.reg or "")
         local dead = if rec.destroyed then "|D" else ""
+        local modtok = CUSTOM.encode_token(rec)
+        local extra = if modtok ~= "" then "|" .. modtok else ""
         if rec.catalog_id ~= nil and find_catalog_entry(rec.catalog_id) ~= nil then
-            table.insert(lines, "C|" .. rec.catalog_id .. "|" .. rec.home .. "|" .. reg .. dead)
+            table.insert(lines, "C|" .. rec.catalog_id .. "|" .. rec.home .. "|" .. reg .. dead .. extra)
         else
             table.insert(
                 lines,
@@ -667,6 +865,7 @@ local function encode_ledger()
                     .. "|"
                     .. reg
                     .. dead
+                    .. extra
             )
         end
     end
@@ -714,8 +913,13 @@ local function decode_ledger(payload)
                     if f[4] ~= nil then
                         rec.reg = REG.sanitize(f[4])
                     end
-                    if f[5] == "D" then
-                        rec.destroyed = true
+                    for j = 5, #f do
+                        local tok = f[j]
+                        if tok == "D" then
+                            rec.destroyed = true
+                        elseif string.sub(tok, 1, 2) == "M=" then
+                            CUSTOM.decode_token(rec, tok)
+                        end
                     end
                     table.insert(fresh.vehicles, rec)
                     record_count += 1
@@ -734,7 +938,7 @@ local function decode_ledger(payload)
                     local id = "x:" .. string.lower(hash)
                     if not seen_ids[id] and #fresh.vehicles < MAX_VEHICLES then
                         seen_ids[id] = true
-                        table.insert(fresh.vehicles, {
+                        local rec = {
                             id = id,
                             catalog_id = nil,
                             kind = kind,
@@ -743,8 +947,18 @@ local function decode_ledger(payload)
                             price = 0,
                             home = f[5],
                             reg = if f[6] ~= nil then REG.sanitize(f[6]) else nil,
-                            destroyed = f[7] == "D",
-                        })
+                            destroyed = false,
+                        }
+                        CUSTOM.defaults(rec)
+                        for j = 7, #f do
+                            local tok = f[j]
+                            if tok == "D" then
+                                rec.destroyed = true
+                            elseif string.sub(tok, 1, 2) == "M=" then
+                                CUSTOM.decode_token(rec, tok)
+                            end
+                        end
+                        table.insert(fresh.vehicles, rec)
                         record_count += 1
                     end
                 end
@@ -787,6 +1001,7 @@ local function load_ledger_from_payload(payload)
     save_loaded = true
     load_revision += 1
     pending_save = false
+    CUSTOM.pending = {}
     if ledger.regs_added then
         mark_dirty()
     end
@@ -2945,6 +3160,8 @@ handle_back = function(which)
         if v.screen == "sell" and v.nav ~= nil then
             local id = v.nav.id
             go_screen(which, "vehicle", { id = id })
+        elseif v.screen == "customize" and v.nav ~= nil and v.nav.id ~= nil then
+            go_screen(which, "vehicle", { id = v.nav.id })
         elseif v.screen == "vehicle" and v.nav ~= nil and v.nav.back ~= nil then
             go_screen(which, "main")
         else
@@ -3214,6 +3431,10 @@ rebuild_rows = function(which)
         if rec.destroyed then
             table.insert(specs, "Status: destroyed")
         end
+        CUSTOM.defaults(rec)
+        table.insert(specs, "Finish: " .. CUSTOM.paint_text(rec))
+        table.insert(specs, "Style: " .. CUSTOM.style_text(rec))
+        table.insert(specs, "Tuning: " .. CUSTOM.tuning_text(rec))
         photo(vehicle_photo(rec.catalog_id, rec.kind), string.upper(kind_label(rec.kind)), specs, rec.label)
         if notices[which] ~= "" then
             note(fit(notices[which], 40))
@@ -3227,6 +3448,8 @@ rebuild_rows = function(which)
             end)
         else
             info("Stored: " .. venue_name)
+            info("Finish: " .. fit(CUSTOM.paint_text(rec), 30))
+            info("Tuning: " .. fit(CUSTOM.tuning_text(rec), 30))
             local venues = owned_venues(which)
             if #venues > 1 then
                 local names = {}
@@ -3244,6 +3467,9 @@ rebuild_rows = function(which)
             action("Retrieve", venue_name, function()
                 queue(which, { op = "retrieve", id = rec.id })
             end)
+            action("Customize", "Workshop", function()
+                queue(which, { op = "open_customize", id = rec.id })
+            end)
             local refund = math.floor((rec.price or 0) * 0.5)
             if refund > 0 then
                 action("Sell (50%)", price_short(refund), function()
@@ -3253,6 +3479,148 @@ rebuild_rows = function(which)
         end
         action("Back", "", function()
             queue(which, { op = "go_main" })
+        end)
+    elseif v.screen == "customize" then
+        local rec = if v.nav ~= nil and v.nav.id ~= nil then find_owned_record(which, v.nav.id) else nil
+        if rec == nil then
+            go_screen(which, "main")
+            return
+        end
+        if rec.destroyed then
+            go_screen(which, "vehicle", { id = rec.id })
+            return
+        end
+        CUSTOM.defaults(rec)
+        local draft = if v.nav ~= nil then v.nav.draft else nil
+        if draft == nil then
+            draft = CUSTOM.draft_from(rec)
+            v.nav.draft = draft
+        end
+        draft.primary = math.clamp(math.floor(tonumber(draft.primary) or rec.paint_primary), 1, #CUSTOM.palette)
+        draft.secondary = math.clamp(math.floor(tonumber(draft.secondary) or rec.paint_secondary), 1, #CUSTOM.palette)
+        draft.preset_hash = math.floor(tonumber(draft.preset_hash) or 0)
+        draft.power = math.clamp(math.floor(tonumber(draft.power) or 0), 0, #CUSTOM.power - 1)
+        draft.speed = math.clamp(math.floor(tonumber(draft.speed) or 0), 0, #CUSTOM.speed - 1)
+        draft.nitro = if (tonumber(draft.nitro) or 0) > 0 then 1 else 0
+        local specs = {
+            rec.label,
+            kind_label(rec.kind),
+            REG.label(rec.kind) .. " " .. tostring(rec.reg or "-"),
+            "Finish: " .. CUSTOM.paint_text(rec),
+            "Style: " .. CUSTOM.style_text(rec),
+            "Tuning: " .. CUSTOM.tuning_text(rec),
+        }
+        photo(vehicle_photo(rec.catalog_id, rec.kind), string.upper(kind_label(rec.kind)), specs, rec.label)
+        if notices[which] ~= "" then
+            note(fit(notices[which], 40))
+        end
+        header("Customs - " .. fit(rec.label, 20))
+        balance()
+        info("Respray, factory body & livery kits and performance tuning.")
+        header("Respray")
+        local palette_names = {}
+        for i, p in ipairs(CUSTOM.palette) do
+            palette_names[i] = p.name
+        end
+        choice("Primary", palette_names, draft.primary, function(next_idx)
+            draft.primary = next_idx
+        end)
+        choice("Secondary", palette_names, draft.secondary, function(next_idx)
+            draft.secondary = next_idx
+        end)
+        info("Respray fee " .. format_money(CUSTOM.price(CUSTOM.respray_price)) .. " when changed.")
+        header("Body kit & livery")
+        local live_handle = live_vehicles[rec.id]
+        local live_ok = live_handle ~= nil and entity_exists(live_handle)
+        local presets = if v.nav ~= nil and type(v.nav.presets) == "table" then v.nav.presets else {}
+        if live_ok and #presets > 0 then
+            local style_choices = { "Factory" }
+            for i = 1, #presets do
+                style_choices[i + 1] = "Style " .. tostring(i)
+            end
+            local style_idx = 1
+            if draft.preset_hash ~= 0 then
+                for i, ph in ipairs(presets) do
+                    if ph == draft.preset_hash then
+                        style_idx = i + 1
+                        break
+                    end
+                end
+                if style_idx == 1 then
+                    table.insert(style_choices, "Saved style")
+                    style_idx = #style_choices
+                end
+            end
+            choice("Body & livery", style_choices, style_idx, function(next_idx)
+                if next_idx == 1 then
+                    draft.preset_hash = 0
+                elseif next_idx <= #presets + 1 then
+                    draft.preset_hash = presets[next_idx - 1]
+                end
+            end)
+            info("Factory kits swap body parts, trim and liveries.")
+            info("Style kit fee " .. format_money(CUSTOM.price(CUSTOM.style_price)) .. " when changed.")
+        else
+            if draft.preset_hash ~= 0 then
+                info("Saved body & livery style (applies on next retrieval).")
+            else
+                info("Retrieve this " .. string.lower(kind_label(rec.kind)) .. " to choose a body kit & livery style.")
+            end
+        end
+        header("Performance")
+        local power_choices = {}
+        for i, t in ipairs(CUSTOM.power) do
+            power_choices[i] = if i == 1 then t.label else ("S" .. tostring(i - 1) .. " " .. string.gsub(t.label, "^Stage %d+ ", ""))
+        end
+        local speed_choices = {}
+        for i, t in ipairs(CUSTOM.speed) do
+            speed_choices[i] = if i == 1 then t.label else ("S" .. tostring(i - 1) .. " " .. string.gsub(t.label, "^Stage %d+ ", ""))
+        end
+        choice("Engine power", power_choices, draft.power + 1, function(next_idx)
+            draft.power = next_idx - 1
+        end)
+        info(
+            "Power stages: "
+                .. price_short(CUSTOM.price(CUSTOM.power[2].price))
+                .. " / "
+                .. price_short(CUSTOM.price(CUSTOM.power[3].price))
+                .. " / "
+                .. price_short(CUSTOM.price(CUSTOM.power[4].price))
+        )
+        choice("Top speed", speed_choices, draft.speed + 1, function(next_idx)
+            draft.speed = next_idx - 1
+        end)
+        info(
+            "Speed stages: "
+                .. price_short(CUSTOM.price(CUSTOM.speed[2].price))
+                .. " / "
+                .. price_short(CUSTOM.price(CUSTOM.speed[3].price))
+                .. " / "
+                .. price_short(CUSTOM.price(CUSTOM.speed[4].price))
+        )
+        choice("Nitrous kit", { "OFF", "ON" }, draft.nitro + 1, function(next_idx)
+            draft.nitro = next_idx - 1
+        end)
+        info("Nitrous kit " .. format_money(CUSTOM.price(CUSTOM.nitro_price)) .. ".")
+        header("Order")
+        local preview = {
+            paint_primary = draft.primary,
+            paint_secondary = draft.secondary,
+            preset_hash = draft.preset_hash,
+            power_lvl = draft.power,
+            speed_lvl = draft.speed,
+            nitro_lvl = draft.nitro,
+        }
+        info("Finish: " .. fit(CUSTOM.paint_text(preview), 30))
+        info("Style: " .. fit(CUSTOM.preset_label(presets, draft.preset_hash), 30))
+        info("Tuning: " .. fit(CUSTOM.tuning_text(preview), 30))
+        local total = CUSTOM.total_cost(rec, draft)
+        info("Refit total: " .. format_money(total))
+        action("Apply refit", if total > 0 then price_short(total) else "No charge", function()
+            queue(which, { op = "apply_customize", id = rec.id })
+        end)
+        action("Back", "", function()
+            queue(which, { op = "open_vehicle", id = rec.id })
         end)
     elseif v.screen == "sell" then
         local rec = if v.nav ~= nil and v.nav.id ~= nil then find_owned_record(which, v.nav.id) else nil
@@ -3567,6 +3935,7 @@ local function start_retrieve(which, id)
             y = y,
             z = z,
         }
+        CUSTOM.apply_live_paint_tuning(rec.id, existing, rec)
         set_waypoint(x, y, z)
         set_notice(which, "Moved " .. fit(rec.label, 18) .. " to " .. venue.short .. ".")
         EXTRA.notify(EXTRA.app_title(which), rec.label .. " ready at " .. venue.short .. " (" .. tostring(rec.reg or "") .. ").")
@@ -3718,6 +4087,253 @@ local function find_vehicle_near(x, y, z, hash, radius)
     return found
 end
 
+-- ---------------------------------------------------------------------------
+-- Workshop native helpers (safe-array enumeration + paint/tuning application)
+-- ---------------------------------------------------------------------------
+
+CUSTOM.PAINT1_SLOT = 0xFDB508CB
+CUSTOM.PAINT2_SLOT = 0x96853611
+
+function CUSTOM.read_u32_array(buf)
+    local out = {}
+    if buf == nil then
+        return out
+    end
+    local addr = buffer.readu32(buf, 0) + buffer.readu32(buf, 4) * 4294967296.0
+    if addr < 65536 then
+        return out
+    end
+    local hdr = vise.memory.read(addr, 0x28)
+    if hdr == nil then
+        return out
+    end
+    local count = buffer.readu32(hdr, 8)
+    local stride = buffer.readu32(hdr, 16)
+    if count == nil or count < 1 or count > 1024 or stride == nil or stride < 4 or stride > 64 then
+        return out
+    end
+    local total = count * stride
+    if total > 4096 then
+        count = math.floor(4096 / stride)
+        total = count * stride
+    end
+    if count < 1 then
+        return out
+    end
+    local data = vise.memory.read(addr + 0x28, total)
+    if data == nil then
+        return out
+    end
+    for i = 0, count - 1 do
+        out[i + 1] = buffer.readu32(data, i * stride)
+    end
+    return out
+end
+
+function CUSTOM.list_presets(veh)
+    local out = buffer.create(16)
+    local ok = pcall(vise.native.call, "VEHICLE::_GET_POSSIBLE_PRESETS_FOR_VEHICLE", "h,buf->", veh, out)
+    if not ok then
+        return {}
+    end
+    return CUSTOM.read_u32_array(out)
+end
+
+function CUSTOM.list_slot_items(veh, slot)
+    local out = buffer.create(16)
+    local ok = pcall(vise.native.call, "VEHICLE::_GET_MOD_ITEMS_IN_SLOT_ON_VEHICLE", "h,u32,buf->", veh, slot, out)
+    if not ok then
+        return {}
+    end
+    return CUSTOM.read_u32_array(out)
+end
+
+function CUSTOM.rgb_of(item)
+    local br, bg, bb = buffer.create(4), buffer.create(4), buffer.create(4)
+    local ok, ret = pcall(
+        vise.native.call,
+        "VEHICLE::_GET_PURCHASABLE_PAINT_RGB",
+        "u32,buf,buf,buf->b",
+        item,
+        br,
+        bg,
+        bb
+    )
+    if ok and ret then
+        return buffer.readi32(br, 0), buffer.readi32(bg, 0), buffer.readi32(bb, 0)
+    end
+    return nil, nil, nil
+end
+
+function CUSTOM.find_paint_item(veh, model32, slot, color)
+    if color == nil or color.r == nil then
+        return nil
+    end
+    local key = string.format("%08X|%08X|%d|%d|%d", tonumber(model32) or 0, slot, color.r, color.g, color.b)
+    local cached = CUSTOM.paint_cache[key]
+    if cached ~= nil then
+        return cached
+    end
+    local items = CUSTOM.list_slot_items(veh, slot)
+    if #items == 0 then
+        return nil
+    end
+    local best_item, best_dist = nil, nil
+    for _, item in ipairs(items) do
+        local r, g, b = CUSTOM.rgb_of(item)
+        if r ~= nil then
+            local dr, dg, db = r - color.r, g - color.g, b - color.b
+            local dist = dr * dr + dg * dg + db * db
+            if best_dist == nil or dist < best_dist then
+                best_dist = dist
+                best_item = item
+            end
+        end
+    end
+    if best_item ~= nil then
+        CUSTOM.paint_cache[key] = best_item
+    end
+    return best_item
+end
+
+function CUSTOM.apply_paint(veh, rec)
+    if rec == nil or not entity_exists(veh) then
+        return 0
+    end
+    CUSTOM.defaults(rec)
+    local okm, model32 = pcall(vise.native.call, "ENTITY::GET_ENTITY_MODEL", "h->u32", veh)
+    local m32 = if okm then tonumber(model32) or 0 else 0
+    local applied = 0
+    local p1 = CUSTOM.palette[rec.paint_primary]
+    if p1 ~= nil and p1.r ~= nil then
+        local item = CUSTOM.find_paint_item(veh, m32, CUSTOM.PAINT1_SLOT, p1)
+        if item ~= nil then
+            local ok = pcall(vise.native.call, "VEHICLE::_ADD_MOD_ITEM_TO_VEHICLE", "h,u32->", veh, item)
+            if ok then
+                applied += 1
+            end
+        end
+    end
+    local p2 = CUSTOM.palette[rec.paint_secondary]
+    if p2 ~= nil and p2.r ~= nil then
+        local item = CUSTOM.find_paint_item(veh, m32, CUSTOM.PAINT2_SLOT, p2)
+        if item ~= nil then
+            local ok = pcall(vise.native.call, "VEHICLE::_ADD_MOD_ITEM_TO_VEHICLE", "h,u32->", veh, item)
+            if ok then
+                applied += 1
+            end
+        end
+    end
+    return applied
+end
+
+function CUSTOM.apply_tuning(veh, rec)
+    if rec == nil or not entity_exists(veh) then
+        return
+    end
+    CUSTOM.defaults(rec)
+    local pwr = CUSTOM.power[rec.power_lvl + 1]
+    local spd = CUSTOM.speed[rec.speed_lvl + 1]
+    pcall(
+        vise.native.call,
+        "VEHICLE::SET_VEHICLE_CHEAT_POWER_INCREASE",
+        "h,f32->",
+        veh,
+        pwr ~= nil and pwr.mult or 1.0
+    )
+    pcall(vise.native.call, "VEHICLE::MODIFY_VEHICLE_TOP_SPEED", "h,f32->", veh, spd ~= nil and spd.pct or 0.0)
+    local nitro_on = rec.nitro_lvl > 0
+    local ok_has, had_nitro = pcall(vise.native.call, "VEHICLE::_HAS_NITROUS", "h->b", veh)
+    local already_has = ok_has and had_nitro == true
+    pcall(
+        vise.native.call,
+        "VEHICLE::_OVERRIDE_NITROUS_CAPACITY",
+        "h,f32->",
+        veh,
+        if nitro_on then 100.0 else 0.0
+    )
+    if nitro_on and not already_has then
+        pcall(vise.native.call, "VEHICLE::_SET_NITROUS_LEVEL", "h,f32->", veh, 1.0)
+    elseif not nitro_on and already_has then
+        pcall(vise.native.call, "VEHICLE::_SET_NITROUS_LEVEL", "h,f32->", veh, 0.0)
+    end
+end
+
+function CUSTOM.apply_preset(veh, preset_hash)
+    if preset_hash == nil or preset_hash == 0 or not entity_exists(veh) then
+        return false
+    end
+    local ok = pcall(vise.native.call, "VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH", "h,u32->", veh, preset_hash)
+    return ok == true
+end
+
+function CUSTOM.apply_on_spawn(rec_id, veh, rec)
+    if rec == nil or not entity_exists(veh) then
+        return
+    end
+    CUSTOM.defaults(rec)
+    if rec.preset_hash ~= 0 then
+        CUSTOM.apply_preset(veh, rec.preset_hash)
+        CUSTOM.pending[rec_id] = { handle = veh, delay = 0.55 }
+    else
+        CUSTOM.apply_paint(veh, rec)
+        CUSTOM.apply_tuning(veh, rec)
+    end
+end
+
+function CUSTOM.apply_live_paint_tuning(rec_id, veh, rec)
+    if rec == nil or not entity_exists(veh) then
+        return
+    end
+    CUSTOM.apply_paint(veh, rec)
+    CUSTOM.apply_tuning(veh, rec)
+    CUSTOM.pending[rec_id] = nil
+end
+
+function CUSTOM.apply_live_changes(rec_id, veh, rec, preset_changed)
+    if rec == nil or not entity_exists(veh) then
+        return
+    end
+    if preset_changed and rec.preset_hash ~= 0 then
+        CUSTOM.apply_preset(veh, rec.preset_hash)
+        CUSTOM.pending[rec_id] = { handle = veh, delay = 0.55 }
+    else
+        CUSTOM.apply_live_paint_tuning(rec_id, veh, rec)
+    end
+end
+
+function CUSTOM.update_pending(dt)
+    if next(CUSTOM.pending) == nil then
+        return
+    end
+    local done = {}
+    for rec_id, job in pairs(CUSTOM.pending) do
+        job.delay = (job.delay or 0.0) - dt
+        if job.delay <= 0.0 then
+            table.insert(done, rec_id)
+        end
+    end
+    for _, rec_id in ipairs(done) do
+        local job = CUSTOM.pending[rec_id]
+        CUSTOM.pending[rec_id] = nil
+        if job ~= nil and entity_exists(job.handle) and live_vehicles[rec_id] == job.handle then
+            local rec = nil
+            for _, item in ipairs(ledger.vehicles) do
+                if item.id == rec_id then
+                    rec = item
+                    break
+                end
+            end
+            if rec ~= nil then
+                CUSTOM.apply_paint(job.handle, rec)
+                CUSTOM.apply_tuning(job.handle, rec)
+                strip_vehicle_tracker(job.handle, rec.label)
+                vise.log("leonida_registry: workshop refit applied to " .. tostring(rec.id))
+            end
+        end
+    end
+end
+
 local function advance_spawn_job(dt)
     if spawn_job == nil then
         return
@@ -3774,6 +4390,7 @@ local function advance_spawn_job(dt)
                 z = spawn_job.z,
             }
             strip_vehicle_tracker(veh, rec.id)
+            CUSTOM.apply_on_spawn(rec.id, veh, rec)
             set_waypoint(spawn_job.x, spawn_job.y, spawn_job.z)
             finish_spawn_job(true, "Retrieved " .. fit(rec.label, 18) .. " at " .. spawn_job.venue.short .. ".")
         elseif spawn_job.waited > 8.0 then
@@ -4384,6 +5001,19 @@ local function process_pending_action()
             go_screen(which, "sell", { id = action.id })
         end
         return
+    elseif op == "open_customize" then
+        local rec = if action.id ~= nil then find_owned_record(which, action.id) else nil
+        if rec ~= nil and not rec.destroyed then
+            CUSTOM.defaults(rec)
+            local presets = {}
+            local handle = live_vehicles[rec.id]
+            if handle ~= nil and entity_exists(handle) then
+                presets = CUSTOM.list_presets(handle)
+            end
+            notices[which] = ""
+            go_screen(which, "customize", { id = rec.id, draft = CUSTOM.draft_from(rec), presets = presets })
+        end
+        return
     end
 
     if op == "buy_property" then
@@ -4523,6 +5153,7 @@ local function process_pending_action()
                 price = 0,
                 home = venue.id,
             }
+            CUSTOM.defaults(rec)
         end
         table.insert(ledger.vehicles, rec)
         REG.assign(rec)
@@ -4559,6 +5190,93 @@ local function process_pending_action()
         EXTRA.notify(EXTRA.app_title(which), "Registered " .. rec.label .. " (" .. tostring(rec.reg) .. ").")
         EXTRA.try_phone_call(EXTRA.app_title(which), "Registration approved", 6)
         vise.log("leonida_registry: registered " .. rec.kind .. " " .. rec.hash .. " at " .. venue.id .. " reg " .. tostring(rec.reg))
+        go_screen(which, "receipt", {})
+        return
+    elseif op == "apply_customize" then
+        local rec = if action.id ~= nil then find_owned_record(which, action.id) else nil
+        local v = views[which]
+        local draft = if v.screen == "customize" and v.nav ~= nil and v.nav.id == action.id then v.nav.draft else nil
+        if rec == nil or rec.destroyed or draft == nil then
+            go_screen(which, "main")
+            return
+        end
+        CUSTOM.defaults(rec)
+        draft.primary = math.clamp(math.floor(tonumber(draft.primary) or rec.paint_primary), 1, #CUSTOM.palette)
+        draft.secondary = math.clamp(math.floor(tonumber(draft.secondary) or rec.paint_secondary), 1, #CUSTOM.palette)
+        draft.preset_hash = math.floor(tonumber(draft.preset_hash) or 0)
+        draft.power = math.clamp(math.floor(tonumber(draft.power) or 0), 0, #CUSTOM.power - 1)
+        draft.speed = math.clamp(math.floor(tonumber(draft.speed) or 0), 0, #CUSTOM.speed - 1)
+        draft.nitro = if (tonumber(draft.nitro) or 0) > 0 then 1 else 0
+        if not CUSTOM.has_changes(rec, draft) then
+            notices[which] = "No changes selected."
+            rebuild_rows(which)
+            return
+        end
+        local total = CUSTOM.total_cost(rec, draft)
+        if total > 0 then
+            local paid, err = charge_money(total)
+            refresh_balances()
+            if not paid then
+                notices[which] = tostring(err or "Not enough money.")
+                rebuild_rows(which)
+                return
+            end
+        end
+        local old = CUSTOM.draft_from(rec)
+        local old_preset = rec.preset_hash
+        rec.paint_primary = draft.primary
+        rec.paint_secondary = draft.secondary
+        rec.preset_hash = draft.preset_hash
+        rec.power_lvl = draft.power
+        rec.speed_lvl = draft.speed
+        rec.nitro_lvl = draft.nitro
+        mark_dirty()
+        local preset_changed = rec.preset_hash ~= old_preset
+        local handle = live_vehicles[rec.id]
+        local live_ok = handle ~= nil and entity_exists(handle)
+        if live_ok then
+            CUSTOM.apply_live_changes(rec.id, handle, rec, preset_changed)
+        else
+            CUSTOM.pending[rec.id] = nil
+        end
+        local lines = {
+            "Item: " .. rec.label,
+            "Type: " .. kind_label(rec.kind),
+            (if rec.kind == "boat" then "Slip no.: " else "Tail no.: ") .. tostring(rec.reg or "-"),
+        }
+        if draft.primary ~= old.primary or draft.secondary ~= old.secondary then
+            table.insert(
+                lines,
+                "Respray: "
+                    .. CUSTOM.paint_text({ paint_primary = draft.primary, paint_secondary = draft.secondary })
+            )
+        end
+        if preset_changed then
+            local presets = if v.nav ~= nil and type(v.nav.presets) == "table" then v.nav.presets else {}
+            table.insert(lines, "Body & livery: " .. CUSTOM.preset_label(presets, rec.preset_hash))
+        end
+        if draft.power ~= old.power then
+            table.insert(lines, "Engine power: " .. CUSTOM.power[draft.power + 1].label)
+        end
+        if draft.speed ~= old.speed then
+            table.insert(lines, "Top speed: " .. CUSTOM.speed[draft.speed + 1].label)
+        end
+        if draft.nitro ~= old.nitro then
+            table.insert(lines, "Nitrous kit: " .. (if draft.nitro > 0 then "Installed" else "Removed"))
+        end
+        table.insert(lines, "Paid: " .. format_money(total))
+        local footer = if live_ok then "Refit applied to your vehicle." else "Refit saved; it will be fitted on retrieval."
+        if live_ok and preset_changed and rec.preset_hash == 0 then
+            footer = "Factory body restored on next retrieval; paint and tuning applied now."
+        end
+        notices[which] = ""
+        EXTRA.build_receipt(which, { title = "Customs receipt", lines = lines, footer = footer })
+        EXTRA.notify(
+            EXTRA.app_title(which),
+            "Customs refit complete: " .. rec.label .. " (" .. tostring(rec.reg or "") .. ")."
+        )
+        EXTRA.try_phone_call(EXTRA.app_title(which), "Customs refit complete", 6)
+        vise.log("leonida_registry: workshop refit " .. rec.id .. " paid " .. format_money(total))
         go_screen(which, "receipt", {})
         return
     elseif op == "move_home" then
@@ -4983,6 +5701,7 @@ vise.on_tick(function(dt)
             sync_save_state()
         end
         advance_spawn_job(step)
+        CUSTOM.update_pending(step)
         update_airport_access(step)
         update_hangar_doors(step)
         VEHICLE_GUARD.update_prompts(step)
@@ -5008,6 +5727,9 @@ vise.on_tick(function(dt)
                         end
                     end
                     strip_vehicle_tracker(handle, (if rec ~= nil then rec.label else tostring(rec_id)))
+                    if rec ~= nil then
+                        CUSTOM.apply_tuning(handle, rec)
+                    end
                 end
             end
             local ped_now = get_player_ped()
