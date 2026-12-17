@@ -4,8 +4,8 @@
 -- Open the in-game phone. Three home-screen apps are added:
 --   Wing It       - aircraft registry, hangars, airport access ("Just file it and fly.")
 --   Berth Control - boat registry, marina berths ("No slip-ups.")
---   Yachts Baby   - buy-only luxury yacht brokerage for the real driveable GTA VI yacht models
---                   with private anchorages ("Because you're worth it.")
+--   Yachts Baby   - buy-only static GTA VI superyachts (Calypso, Otaria, Undaunted)
+--                   at their real moorings ("Because you're worth it.")
 --
 -- Ownership is stored inside the current story save via vise.gameui.save_get/save_set.
 -- Buying a hangar unlocks that airport as an aircraft home base and suppresses
@@ -236,13 +236,13 @@ local CATALOG = {
     { id = "airgator", label = "Airgator Airboat 09", kind = "boat", hash = "0x10880FEC5B245C35", price = 28000 }, -- vise-validate: model-hash
     { id = "dinghy", label = "Dingus Como", kind = "boat", hash = "0xCA0D7CD291657C2A", price = 32000 }, -- vise-validate: model-hash
     { id = "nepa", label = "Dingus Nepa", kind = "boat", hash = "0x32C29D59D28ACF7A", price = 38000 }, -- vise-validate: model-hash
-    { id = "shasa", label = "Calder Shasa", kind = "boat", hash = "0x59428F74A4FF74E6", price = 42000, yacht_model = true }, -- vise-validate: model-hash
+    { id = "shasa", label = "Calder Shasa", kind = "boat", hash = "0x59428F74A4FF74E6", price = 42000 }, -- vise-validate: model-hash
     { id = "skivvy", label = "Lure Predator L20S", kind = "boat", hash = "0xAF87F68524660D3C", price = 48000 }, -- vise-validate: model-hash
     { id = "rhode", label = "Rugger Rhode", kind = "boat", hash = "0x9B5FFA9D722EF2D7", price = 55000 }, -- vise-validate: model-hash
     { id = "crake", label = "Decker Crake", kind = "boat", hash = "0x785D0AEFE4DFABBB", price = 68000 }, -- vise-validate: model-hash
-    { id = "torlan", label = "Calder Torlan", kind = "boat", hash = "0x132AA45AE110FEDB", price = 75000, yacht_model = true }, -- vise-validate: model-hash
-    { id = "calder", label = "Calder CB69", kind = "boat", hash = "0x7929BE798B1D0469", price = 85000, yacht_model = true }, -- vise-validate: model-hash
-    { id = "dibnah", label = "Calder Dibnah", kind = "boat", hash = "0x253F459366E7DC59", price = 95000, yacht_model = true }, -- vise-validate: model-hash
+    { id = "torlan", label = "Calder Torlan", kind = "boat", hash = "0x132AA45AE110FEDB", price = 75000 }, -- vise-validate: model-hash
+    { id = "calder", label = "Calder CB69", kind = "boat", hash = "0x7929BE798B1D0469", price = 85000 }, -- vise-validate: model-hash
+    { id = "dibnah", label = "Calder Dibnah", kind = "boat", hash = "0x253F459366E7DC59", price = 95000 }, -- vise-validate: model-hash
     { id = "flatdeck", label = "Hulls Flatdeck", kind = "boat", hash = "0xC5BD523449A93C6F", price = 110000 }, -- vise-validate: model-hash
     { id = "fortune", label = "Rugger Fortune", kind = "boat", hash = "0x14B868D41CBF2B96", price = 125000 }, -- vise-validate: model-hash
     { id = "hemming", label = "Rugger Hemming", kind = "boat", hash = "0x743D62FABE07D567", price = 140000 }, -- vise-validate: model-hash
@@ -252,10 +252,10 @@ local CATALOG = {
     { id = "cretacean", label = "Rugger Cretacean", kind = "boat", hash = "0xEB823EA1DAEE0460", price = 220000 }, -- vise-validate: model-hash
     { id = "squalo", label = "Shitzu Squalo", kind = "boat", hash = "0x1894B0C683E7E218", price = 250000 }, -- vise-validate: model-hash
     { id = "pontoon", label = "Hulls Pontoon", kind = "boat", hash = "0x786497C08FD081F8", price = 290000 }, -- vise-validate: model-hash
-    { id = "yakuruna", label = "Calder Yakuruna", kind = "boat", hash = "0x13BE53D008CE965F", price = 340000, yacht_model = true }, -- vise-validate: model-hash
+    { id = "yakuruna", label = "Calder Yakuruna", kind = "boat", hash = "0x13BE53D008CE965F", price = 340000 }, -- vise-validate: model-hash
     { id = "bombora", label = "Bombora S23 CCS", kind = "boat", hash = "0xC82C4ABAAC7897A2", price = 390000 }, -- vise-validate: model-hash
     { id = "speeder700gt", label = "Speeder 700 GT", kind = "boat", hash = "0xEED924E131E0F119", price = 450000 }, -- vise-validate: model-hash
-    { id = "marquis", label = "Calder Marquis", kind = "boat", hash = "0xBACEFD457E065833", price = 520000, yacht_model = true }, -- vise-validate: model-hash
+    { id = "marquis", label = "Calder Marquis", kind = "boat", hash = "0xBACEFD457E065833", price = 520000 }, -- vise-validate: model-hash
     { id = "seaenchantress", label = "Sea Enchantress", kind = "boat", hash = "0x1D607A69053F1E1D", price = 650000 }, -- vise-validate: model-hash
 
     -- Helicopters (8)
@@ -282,11 +282,14 @@ local CATALOG = {
     { id = "lazer", label = "Hauners P-996 LAZER", kind = "plane", hash = "0x6C0088BE0B1440A1", price = 1800000 }, -- vise-validate: model-hash
 }
 
--- Yachts Baby catalog: the real driveable GTA VI Yacht-class watercraft models
--- (Calder Shasa, Torlan, CB69, Dibnah, Yakuruna and Marquis) sold buy-only at
--- multi-millionaire prices with satirical brokerage copy. The legacy boat entries
--- above stay decodable for old Berth Control saves but are hidden from new boat sales.
+-- Yachts Baby catalog: the real static GTA VI superyachts (Calypso, Otaria and the
+-- Undaunted cartel yacht) sold buy-only at their authentic in-game moorings. Buying one
+-- requests its real map layer (IPL) so the actual superyacht appears in the world.
 local YACHT_CATALOG = DATA.yacht_catalog
+local LEGACY_YACHT_TO_BOAT = {
+    y_shasa = "shasa", y_torlan = "torlan", y_cb69 = "calder",
+    y_dibnah = "dibnah", y_yakuruna = "yakuruna", y_marquis = "marquis",
+}
 
 for _, entry in ipairs(YACHT_CATALOG) do
     table.insert(CATALOG, entry)
@@ -380,7 +383,7 @@ end
 
 local function kind_label(kind)
     if kind == "yacht" then
-        return "Yacht"
+        return "Superyacht"
     elseif kind == "boat" then
         return "Boat"
     elseif kind == "heli" then
@@ -694,6 +697,7 @@ local pending_save = false
 local save_flush_timer = 0.0
 local sync_timer = 0.0
 local load_revision = 0
+local mega_ipl_state = { requested = {}, timer = 0.0 }
 
 local function find_catalog_entry(id)
     return CATALOG_BY_ID[id]
@@ -868,11 +872,19 @@ local function decode_ledger(payload)
         elseif tag == "B" and f[2] ~= nil and venue_by_id("marine", f[2]) ~= nil then
             fresh.props.marine[f[2]] = true
         elseif tag == "C" and f[2] ~= nil and f[3] ~= nil then
-            local entry = find_catalog_entry(f[2])
-            if entry ~= nil and venue_by_id(entry.app, f[3]) ~= nil and not seen_ids[entry.id] then
+            local mapped = LEGACY_YACHT_TO_BOAT[f[2]]
+            local entry = find_catalog_entry(if mapped ~= nil then mapped else f[2])
+            local home = f[3]
+            if entry ~= nil and mapped ~= nil and venue_by_id(entry.app, home) == nil then
+                home = MARINAS[1].id
+            end
+            if entry ~= nil and venue_by_id(entry.app, home) ~= nil and not seen_ids[entry.id] then
                 if #fresh.vehicles < MAX_VEHICLES then
                     seen_ids[entry.id] = true
-                    local rec = make_record(entry, f[3])
+                    if mapped ~= nil then
+                        fresh.migrated = true
+                    end
+                    local rec = make_record(entry, home)
                     if f[4] ~= nil then
                         rec.reg = REG.sanitize(f[4])
                     end
@@ -985,7 +997,8 @@ local function load_ledger_from_payload(payload)
     load_revision += 1
     pending_save = false
     CUSTOM.pending = {}
-    if ledger.regs_added then
+    mega_ipl_state.timer = 0.0
+    if ledger.regs_added or ledger.migrated then
         mark_dirty()
     end
     -- Reset navigation after a story save load so stale vehicle references never linger.
@@ -1685,7 +1698,7 @@ local function init_map_layer()
         end
         return false
     end
-    local keys = { "hangar", "berth", "plane", "heli", "boat" }
+    local keys = { "hangar", "berth", "plane", "heli", "boat", "yacht" }
     for _, key in ipairs(keys) do
         local def = MAP_SPRITE_DEFS[key]
         local sprite, sprite_err = map.sprite("lr_" .. key, {
@@ -1732,7 +1745,10 @@ local function vehicle_map_style(kind)
 end
 
 local function stored_vehicle_position(venue, slot_index, kind)
-    if kind == "boat" or kind == "yacht" then
+    if kind == "yacht" then
+        -- Static superyachts sit at their real mooring (no slots or per-venue offsets).
+        return venue.x, venue.y, venue.z
+    elseif kind == "boat" then
         local pos = boat_slot_position(venue, slot_index)
         if pos ~= nil then
             return pos.x, pos.y, pos.z
@@ -3160,22 +3176,21 @@ rebuild_rows = function(which)
 
         if which == "yacht" then
             local records = owned_records(which)
-            header("My yachts (" .. tostring(#records) .. ")")
+            header("My superyachts (" .. tostring(#records) .. ")")
             if #records == 0 then
                 info("None yet. Tragically empty.")
             else
                 for _, rec in ipairs(records) do
                     local venue = venue_by_id(which, rec.home)
                     local venue_name = if venue ~= nil then venue.short else "Unknown"
-                    local detail = if rec.destroyed then "Destroyed" else "Anchored " .. venue_name
-                    action(fit(rec.label, 22), detail, function()
+                    action(fit(rec.label, 22), "Moored " .. venue_name, function()
                         queue(which, { op = "open_vehicle", id = rec.id })
                     end, vehicle_thumb(rec.catalog_id, rec.kind))
                 end
             end
 
-            header("Yachts for sale")
-            info("Buy-only. No registration. No haggling.")
+            header("Superyachts for sale")
+            info("Buy-only. Real GTA VI superyachts. No haggling.")
             for _, entry in ipairs(CATALOG) do
                 if entry.app == "yacht" then
                     local owned = find_record_by_catalog(which, entry.id) ~= nil
@@ -3190,8 +3205,9 @@ rebuild_rows = function(which)
             end
 
             header("The lifestyle")
+            info("Three real superyachts. Zero humility.")
+            info("Static, colossal and permanently moored.")
             info("Crew, champagne and an NDA included.")
-            info("Unlimited bragging rights. Limited moorings.")
         else
             header("Register " .. string.upper(property_noun(which) == "Hangar" and "aircraft" or "boat"))
             if current_info ~= nil and current_info.app == which and not current_info.yacht_model then
@@ -3265,42 +3281,36 @@ rebuild_rows = function(which)
             return
         end
         if which == "yacht" then
-            local venues = owned_venues(which)
-            local idx = math.clamp(tonumber(v.home_index) or 1, 1, math.max(1, #venues))
-            v.home_index = idx
-            local anch = venues[idx]
-            photo(vehicle_photo(entry.id, entry.kind), "YACHT", {
+            local anch = if entry.home ~= nil then venue_by_id(which, entry.home) else nil
+            photo(vehicle_photo(entry.id, entry.kind), "SUPERYACHT", {
                 entry.label,
-                entry.yacht_class or "Yacht",
+                entry.yacht_class or "Superyacht",
                 "Price " .. format_money(entry.price),
-                "Anchorage: " .. (if anch ~= nil then anch.short else "-"),
+                "Mooring: " .. (if anch ~= nil then anch.short else "-"),
             }, entry.label)
             if notices[which] ~= "" then
                 note(fit(notices[which], 40))
             end
-            header("Acquire a yacht")
+            header("Acquire a superyacht")
             info(fit(entry.label, 32))
             info("Price " .. format_money(entry.price))
-            info(fit(entry.tagline or "For the discerning billionaire.", 40))
-            info(fit(entry.blurb or "", 40))
+            info(fit(entry.tagline or "For the discerning billionaire.", 48))
+            info(fit(entry.blurb or "", 48))
             if entry.amenity ~= nil then
-                info(fit(entry.amenity, 40))
+                info(fit(entry.amenity, 48))
             end
-            local names = {}
-            for _, venue in ipairs(venues) do
-                table.insert(names, venue.short)
+            if entry.length ~= nil then
+                info(fit(entry.length .. "  |  " .. (entry.decks or "Superyacht") .. "  |  " .. (entry.crew or "Crew included"), 46))
             end
-            choice("Anchorage", names, idx, function(next_idx)
-                v.home_index = next_idx
-            end)
             if anch ~= nil then
-                info("Anchored at " .. fit(anch.short, 28))
+                info("Mooring: " .. fit(anch.name, 34))
                 if anch.blurb ~= nil then
-                    info(fit(anch.blurb, 40))
+                    info(fit(anch.blurb, 48))
                 end
             end
+            info("The real GTA VI yacht loads at this mooring.")
             action("Wire the money", price_short(entry.price), function()
-                queue(which, { op = "buy_vehicle", id = entry.id, home_index = v.home_index })
+                queue(which, { op = "buy_vehicle", id = entry.id })
             end)
             action("Cancel", "", function()
                 queue(which, { op = "go_main" })
@@ -3421,6 +3431,50 @@ rebuild_rows = function(which)
         local rec = if v.nav ~= nil and v.nav.id ~= nil then find_owned_record(which, v.nav.id) else nil
         if rec == nil then
             go_screen(which, "main")
+            return
+        end
+        if which == "yacht" then
+            local venue = venue_by_id(which, rec.home)
+            local venue_name = if venue ~= nil then venue.name else "Unknown"
+            local reg = tostring(rec.reg or "-")
+            local cat_entry = if rec.catalog_id ~= nil then find_catalog_entry(rec.catalog_id) else nil
+            local specs = {
+                rec.label,
+                if cat_entry ~= nil then (cat_entry.yacht_class or "Superyacht") else "Superyacht",
+                REG.label(rec.kind) .. " " .. reg,
+                "Mooring: " .. (if venue ~= nil then venue.short else "-"),
+            }
+            if cat_entry ~= nil and cat_entry.length ~= nil then
+                table.insert(specs, cat_entry.length .. "  |  " .. (cat_entry.decks or "Superyacht") .. "  |  " .. (cat_entry.crew or "Crew included"))
+            end
+            photo(vehicle_photo(rec.catalog_id, rec.kind), "SUPERYACHT", specs, rec.label)
+            if notices[which] ~= "" then
+                note(fit(notices[which], 40))
+            end
+            header(fit(rec.label, 30))
+            info("Superyacht  |  Hull no. " .. reg)
+            info("Moored: " .. fit(venue_name, 34))
+            if cat_entry ~= nil then
+                if cat_entry.tagline ~= nil then info(fit(cat_entry.tagline, 48)) end
+                if cat_entry.blurb ~= nil then info(fit(cat_entry.blurb, 48)) end
+                if cat_entry.amenity ~= nil then info(fit(cat_entry.amenity, 48)) end
+            end
+            if venue ~= nil then
+                if venue.blurb ~= nil then info(fit(venue.blurb, 48)) end
+            end
+            action("Set GPS waypoint", "Visit", function()
+                queue(which, { op = "yacht_waypoint", id = rec.id })
+            end)
+            action("Broker buyback", price_short(math.floor((rec.price or 0) * 0.5)), function()
+                queue(which, { op = "open_sell", id = rec.id })
+            end)
+            action("Back", "", function()
+                queue(which, { op = "go_main" })
+            end)
+            v.rows = rows
+            if app.visible and publish_view ~= nil then
+                publish_view(which)
+            end
             return
         end
         local venue = venue_by_id(which, rec.home)
@@ -5455,9 +5509,19 @@ local function process_pending_action()
             go_screen(which, "sell", { id = action.id })
         end
         return
+    elseif op == "yacht_waypoint" then
+        local rec = if action.id ~= nil then find_owned_record(which, action.id) else nil
+        local venue = if rec ~= nil then venue_by_id(which, rec.home) else nil
+        if venue ~= nil then
+            set_waypoint(venue.x, venue.y, venue.z)
+            set_notice(which, "GPS set to " .. venue.short .. ".")
+            EXTRA.notify(EXTRA.app_title(which), rec.label .. " moored at " .. venue.short .. ".")
+        end
+        rebuild_rows(which)
+        return
     elseif op == "open_customize" then
         local rec = if action.id ~= nil then find_owned_record(which, action.id) else nil
-        if rec ~= nil and not rec.destroyed then
+        if rec ~= nil and not rec.destroyed and which ~= "yacht" then
             CUSTOM.defaults(rec)
             local presets = {}
             local handle = live_vehicles[rec.id]
@@ -5869,10 +5933,12 @@ local function process_pending_action()
         end
         local venues = owned_venues(which)
         local idx = math.clamp(math.floor(tonumber(action.home_index) or 1), 1, math.max(1, #venues))
-        local venue = venues[idx]
+        local venue = if which == "yacht"
+            then (if entry.home ~= nil then venue_by_id(which, entry.home) else nil)
+            else venues[idx]
         if venue == nil then
             notices[which] = if which == "yacht"
-                then "Pick an anchorage."
+                then "Mooring missing."
                 else "Buy a " .. string.lower(property_noun(which)) .. " first."
             rebuild_rows(which)
             return
@@ -5895,20 +5961,21 @@ local function process_pending_action()
         mark_dirty()
         notices[which] = ""
         if which == "yacht" then
+            mega_ipl_state.timer = 0.0
             EXTRA.build_receipt(which, {
-                title = "Yacht acquisition",
+                title = "Superyacht acquisition",
                 lines = {
                     "Vessel: " .. entry.label,
-                    "Type: " .. (entry.yacht_class or "Yacht"),
+                    "Type: " .. (entry.yacht_class or "Superyacht"),
                     REG.label(entry.kind) .. ": " .. tostring(rec.reg),
-                    "Anchorage: " .. venue.name,
+                    "Mooring: " .. venue.name,
                     "Paid: " .. format_money(entry.price),
                 },
-                footer = "Champagne chilled. NDA binding.",
+                footer = "Mooring live. Champagne chilled.",
             })
             EXTRA.notify(EXTRA.app_title(which), "Acquired " .. entry.label .. " (" .. tostring(rec.reg) .. "). Try to act normal.")
             EXTRA.try_phone_call(EXTRA.app_title(which), "Wire received", 6)
-            vise.log("leonida_registry: bought yacht " .. entry.id .. " at " .. venue.id .. " hull " .. tostring(rec.reg))
+            vise.log("leonida_registry: bought superyacht " .. entry.id .. " at " .. venue.id .. " hull " .. tostring(rec.reg))
         else
             EXTRA.build_receipt(which, {
                 title = "Order receipt",
@@ -6117,6 +6184,10 @@ local function process_pending_action()
             go_screen(which, "main")
             return
         end
+        if which == "yacht" then
+            rebuild_rows(which)
+            return
+        end
         local venues = owned_venues(which)
         local idx = math.clamp(math.floor(tonumber(action.home_index) or 1), 1, math.max(1, #venues))
         local venue = venues[idx]
@@ -6150,7 +6221,7 @@ local function process_pending_action()
         rebuild_rows(which)
         return
     elseif op == "retrieve" then
-        if action.id ~= nil then
+        if action.id ~= nil and which ~= "yacht" then
             start_retrieve(which, action.id)
         end
         return
@@ -6224,6 +6295,7 @@ local function process_pending_action()
         mark_dirty()
         notices[which] = ""
         if which == "yacht" then
+            mega_ipl_state.timer = 0.0
             EXTRA.build_receipt(which, {
                 title = "Broker buyback",
                 lines = {
@@ -6231,7 +6303,7 @@ local function process_pending_action()
                     "Type: " .. kind_label(kind),
                     REG.label(kind) .. ": " .. reg,
                     "Buyback: " .. format_money(refund),
-                    "Left: " .. (if home_venue ~= nil then home_venue.short else "the fleet"),
+                    "Mooring freed: " .. (if home_venue ~= nil then home_venue.short else "the fleet"),
                 },
                 footer = "The broker resold it before you left.",
             })
@@ -6541,6 +6613,50 @@ if type(vise.events) == "table" and type(vise.events.on) == "function" then
     end)
 end
 
+-- Loads/unloads the real GTA VI superyacht map layers (IPLs) for owned yachts. Calypso and
+-- Otaria are mission-held world layers that appear at their true moorings only while requested;
+-- the Undaunted's mooring has no IPL (her yacht already floats at Bobcat Deep in free roam).
+local function sync_yacht_map_layers(dt)
+    local st = mega_ipl_state
+    st.timer -= dt
+    if st.timer > 0.0 then
+        return
+    end
+    st.timer = 0.5
+    if not vise.native.available() then
+        return
+    end
+    local desired = {}
+    if save_loaded then
+        for _, rec in ipairs(ledger.vehicles) do
+            if rec.kind == "yacht" then
+                local venue = venue_by_id("yacht", rec.home)
+                if venue ~= nil and venue.ipls ~= nil then
+                    for _, name in ipairs(venue.ipls) do
+                        desired[name] = true
+                    end
+                end
+            end
+        end
+    end
+    for name in pairs(st.requested) do
+        if not desired[name] then
+            pcall(vise.native.call, "STREAMING::REMOVE_IPL_HASH", "u64->", vise.mm3_64(name))
+            st.requested[name] = nil
+            vise.log("leonida_registry: unloaded yacht map layer " .. name)
+        end
+    end
+    for name in pairs(desired) do
+        if not st.requested[name] then
+            local ok = pcall(vise.native.call, "STREAMING::REQUEST_IPL_HASH", "u64->", vise.mm3_64(name))
+            if ok then
+                st.requested[name] = true
+                vise.log("leonida_registry: requested yacht map layer " .. name)
+            end
+        end
+    end
+end
+
 -- ---------------------------------------------------------------------------
 -- Tick & HUD callbacks
 -- ---------------------------------------------------------------------------
@@ -6563,6 +6679,7 @@ vise.on_tick(function(dt)
         VEHICLE_GUARD.update_fate(step)
         EXTRA.update_phone_call(step)
         sync_map_layer(step)
+        sync_yacht_map_layers(step)
 
         current_vehicle_timer -= step
         if current_vehicle_timer <= 0.0 then
@@ -6646,6 +6763,12 @@ vise.on_unload(function(reason)
     end
     if reason ~= "shutdown" then
         pcall(cleanup_map_layer)
+    end
+    for name in pairs(mega_ipl_state.requested) do
+        if vise.native.available() then
+            pcall(vise.native.call, "STREAMING::REMOVE_IPL_HASH", "u64->", vise.mm3_64(name))
+        end
+        mega_ipl_state.requested[name] = nil
     end
     if law_override_active and vise.native.available() then
         local ped = get_player_ped()

@@ -10,6 +10,7 @@ Sources used:
 - **GTA6Tracker.org (gtadb.com photos)** — location photos for Brian's Marina (`L326`), Captain O'Malley Marina (`L931`), Overkeel Boatyard (`L2598`), Royal Bay Marina (`L5226`) and Vice Beach Marina aerial (`L120`).
 - **GTA Club (gtaclub.app)** — Henry J Edwards Airport screenshot (cropped above its caption strip).
 - **GTA Wiki on Fandom** — model renders for the two unlisted inflatables: `3010_inflatableflamingo.png`, `B010_inflatabletowring.png`.
+- **In-game captures taken for this mod (v0.4.0 live BOOTLEG/VISE sessions, scripted-camera screenshots)** — real *Grand Theft Auto VI* gameplay frames of the actual static superyachts loaded through their map layers: `photos/vehicles/calypso.jpg` (Calypso-class superyacht at Starfish Island), `photos/vehicles/otaria.jpg` (OTARIA at Rialto Roads), `photos/vehicles/undaunted.jpg` (the Undaunted/cartel flybridge yacht at Bobcat Deep), plus venue photos `photos/venues/starfish_roads.jpg`, `photos/venues/rialto_roads.jpg` and `photos/venues/bobcat_deep.jpg`. Not generated artwork; taken by the mod author during testing.
 
 Photos were centre-cropped and resized to 640×314 (photo cards) and 320×180 (catalogue thumbnails); venue crops were chosen to remove site borders/captions. No GTA VI game files or official install assets were modified.
 

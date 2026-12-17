@@ -51,6 +51,10 @@ repository):
   above its caption strip).
 - **GTA Wiki on Fandom** — model renders for the two inflatables:
   `3010_inflatableflamingo.png`, `B010_inflatabletowring.png`.
+- **Mod author in-game captures (v0.4.0)** ? real GTA VI frames of the
+  Calypso-class superyacht (`calypso`), Otaria (`otaria`), Undaunted
+  (`undaunted`) and their moorings (`starfish_roads`, `rialto_roads`,
+  `bobcat_deep`), taken during live testing with the in-game scripted camera.
 
 Photos were centre-cropped and resized to 640×314 (photo cards) and 320×180
 (catalogue thumbnails); venue crops remove site borders/captions. No GTA VI
