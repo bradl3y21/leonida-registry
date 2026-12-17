@@ -579,8 +579,103 @@ local CUSTOM = {
     respray_price = 2500,
     style_price = 6000,
     nitro_price = 7500,
+    livery_price = 1200,
+    part_price = 800,
     pending = {},
     paint_cache = {},
+    slot_names = {},
+}
+
+CUSTOM.slot_names = {
+    [0x2c719ad] = "Alarm",
+    [0x3bc4fb4] = "Transmission",
+    [0x1324c9da] = "Engine",
+    [0x13a1a102] = "CALIPER_REAR_ANGLE",
+    [0x15c4ca9b] = "Wing_l",
+    [0x18824e6b] = "Dirt",
+    [0x1c9dd6fe] = "Truckbed",
+    [0x216993ea] = "Interior",
+    [0x22c10b34] = "Sticker",
+    [0x278dd8a3] = "Fuel_tank",
+    [0x32418394] = "Wing_r",
+    [0x32b9a4e1] = "Doorcard",
+    [0x3a25339a] = "Brakes",
+    [0x3ba81545] = "Flag",
+    [0x3be4d2cc] = "Rental",
+    [0x3e34681f] = "Horn",
+    [0x3f7f3587] = "Badges",
+    [0x411ed897] = "Sfx",
+    [0x473253ea] = "Drive",
+    [0x473ddc0c] = "Splitter",
+    [0x4f76bd87] = "Headlights",
+    [0x5247aae2] = "TYRES_TREAD_STICKER",
+    [0x5fbd8e4d] = "Rims",
+    [0x659da09b] = "Bonnet",
+    [0x661831ad] = "Snorkel",
+    [0x6a3db192] = "Curbfeelers",
+    [0x6ddf749b] = "Kits",
+    [0x6e24e5b7] = "Radio",
+    [0x7057084c] = "Bullbars",
+    [0x731d1927] = "Skidplate",
+    [0x74d5e091] = "Steering",
+    [0x7570e9f7] = "Bodyshell",
+    [0x75939b79] = "Wear",
+    [0x80116e55] = "Exhaust",
+    [0x805d8f10] = "Livery",
+    [0x814a6407] = "BRAKEDISCS",
+    [0x85be39be] = "Tyres",
+    [0x87c4912b] = "Doors",
+    [0x8c570222] = "Tracker",
+    [0x8cb81681] = "Spoiler",
+    [0x8d48fd33] = "Bumper_r",
+    [0x8d608ff1] = "Towing",
+    [0x93f5716c] = "Towhook",
+    [0x971da1a1] = "Neons",
+    [0x975ac445] = "Wheels",
+    [0x9c0e774c] = "Weight",
+    [0xa0e3ab7f] = "Skirts",
+    [0xa49e0f7d] = "Plaques",
+    [0xb55e9119] = "Boot",
+    [0xba5dedee] = "Intakes",
+    [0xbc96a7e5] = "Roof",
+    [0xbf7dcc43] = "Windows",
+    [0xd418625e] = "Chassis",
+    [0xd9f8c9bf] = "Glass",
+    [0xda2aa669] = "Induction",
+    [0xdaf5042e] = "Utility",
+    [0xe2f7859b] = "CALIPERS",
+    [0xe646752c] = "Diffuser",
+    [0xe6de018f] = "Suspension",
+    [0xe7a4b1f5] = "Bumper_f",
+    [0xe91087d1] = "Turret1",
+    [0xec1ec086] = "CALIPER_FRONT_ANGLE",
+    [0xee6777a4] = "Aerials",
+    [0xef9f3dc2] = "Wings",
+    [0xf225a922] = "Cargo",
+    [0xf6a0ea1c] = "Aero",
+    [0xf77d2a3e] = "Turret",
+    [0xf7df3bd4] = "Grill",
+    [0xf977af0d] = "Seats",
+    [0xf9cd9857] = "Sprocket",
+    [0xfb1f80ff] = "Handling",
+}
+
+CUSTOM.slot_pretty = {
+    ["Wing_l"] = "Left wing",
+    ["Wing_r"] = "Right wing",
+    ["Bumper_f"] = "Front bumper",
+    ["Bumper_r"] = "Rear bumper",
+    ["CALIPER_REAR_ANGLE"] = "Rear caliper angle",
+    ["CALIPER_FRONT_ANGLE"] = "Front caliper angle",
+    ["BRAKEDISCS"] = "Brake discs",
+    ["CALIPERS"] = "Calipers",
+    ["TYRES_TREAD_STICKER"] = "Tyre tread sticker",
+    ["Curbfeelers"] = "Curb feelers",
+    ["Skidplate"] = "Skid plate",
+    ["Towhook"] = "Tow hook",
+    ["Bullbars"] = "Bull bars",
+    ["Doorcard"] = "Door card",
+    ["Grill"] = "Grille",
 }
 
 function CUSTOM.price(base)
@@ -597,6 +692,10 @@ function CUSTOM.defaults(rec)
     rec.power_lvl = math.clamp(math.floor(tonumber(rec.power_lvl) or 0), 0, #CUSTOM.power - 1)
     rec.speed_lvl = math.clamp(math.floor(tonumber(rec.speed_lvl) or 0), 0, #CUSTOM.speed - 1)
     rec.nitro_lvl = if (tonumber(rec.nitro_lvl) or 0) > 0 then 1 else 0
+    rec.livery_hash = math.floor(tonumber(rec.livery_hash) or 0)
+    if type(rec.parts) ~= "table" then
+        rec.parts = {}
+    end
 end
 
 function CUSTOM.has_saved(rec)
@@ -609,6 +708,8 @@ function CUSTOM.has_saved(rec)
         or (tonumber(rec.power_lvl) or 0) ~= 0
         or (tonumber(rec.speed_lvl) or 0) ~= 0
         or (tonumber(rec.nitro_lvl) or 0) ~= 0
+        or (tonumber(rec.livery_hash) or 0) ~= 0
+        or (type(rec.parts) == "table" and next(rec.parts) ~= nil)
 end
 
 function CUSTOM.encode_token(rec)
@@ -616,13 +717,14 @@ function CUSTOM.encode_token(rec)
         return ""
     end
     return string.format(
-        "M=%d,%d,%08X,%d,%d,%d",
+        "M=%d,%d,%08X,%d,%d,%d,%08X",
         math.floor(tonumber(rec.paint_primary) or 1),
         math.floor(tonumber(rec.paint_secondary) or 1),
         math.floor(tonumber(rec.preset_hash) or 0),
         math.floor(tonumber(rec.power_lvl) or 0),
         math.floor(tonumber(rec.speed_lvl) or 0),
-        math.floor(tonumber(rec.nitro_lvl) or 0)
+        math.floor(tonumber(rec.nitro_lvl) or 0),
+        math.floor(tonumber(rec.livery_hash) or 0)
     )
 end
 
@@ -639,6 +741,9 @@ function CUSTOM.decode_token(rec, token)
     rec.power_lvl = tonumber(f[4]) or 0
     rec.speed_lvl = tonumber(f[5]) or 0
     rec.nitro_lvl = tonumber(f[6]) or 0
+    if f[7] ~= nil and f[7] ~= "" then
+        rec.livery_hash = tonumber(f[7], 16) or 0
+    end
     CUSTOM.defaults(rec)
 end
 
@@ -675,6 +780,19 @@ function CUSTOM.tuning_text(rec)
         return "Stock tuning"
     end
     return table.concat(parts, ", ")
+end
+
+function CUSTOM.parts_count(rec)
+    local n = 0
+    if rec ~= nil and type(rec.parts) == "table" then
+        for _, item in pairs(rec.parts) do
+            local num = tonumber(item)
+            if num ~= nil and num ~= 0 then
+                n += 1
+            end
+        end
+    end
+    return n
 end
 
 function CUSTOM.draft_from(rec)
@@ -723,6 +841,20 @@ function CUSTOM.total_cost(rec, draft)
         cost += CUSTOM.price(CUSTOM.nitro_price)
     end
     return math.max(0, cost)
+end
+
+function CUSTOM.copy_draft(draft)
+    if type(draft) ~= "table" then
+        return nil
+    end
+    return {
+        primary = draft.primary,
+        secondary = draft.secondary,
+        preset_hash = draft.preset_hash,
+        power = draft.power,
+        speed = draft.speed,
+        nitro = draft.nitro,
+    }
 end
 
 function CUSTOM.preset_label(presets, preset_hash)
@@ -844,6 +976,7 @@ local function encode_ledger()
             table.insert(lines, "B|" .. venue.id)
         end
     end
+    local part_lines = {}
     for _, rec in ipairs(ledger.vehicles) do
         local reg = tostring(rec.reg or "")
         local dead = if rec.destroyed then "|D" else ""
@@ -868,6 +1001,30 @@ local function encode_ledger()
                     .. extra
             )
         end
+        if type(rec.parts) == "table" and next(rec.parts) ~= nil then
+            local keys = {}
+            for slot_hash in pairs(rec.parts) do
+                table.insert(keys, slot_hash)
+            end
+            table.sort(keys)
+            local entries = {}
+            for _, slot_hash in ipairs(keys) do
+                local item_hash = tonumber(rec.parts[slot_hash])
+                local slot_num = tonumber(slot_hash)
+                if item_hash ~= nil and item_hash ~= 0 and slot_num ~= nil then
+                    table.insert(
+                        entries,
+                        string.format("%08X=%08X", math.floor(slot_num) % 4294967296, math.floor(item_hash) % 4294967296)
+                    )
+                end
+            end
+            if #entries > 0 then
+                table.insert(part_lines, "P|" .. tostring(rec.id) .. "|" .. table.concat(entries, ";"))
+            end
+        end
+    end
+    for _, line in ipairs(part_lines) do
+        table.insert(lines, line)
     end
     return table.concat(lines, "\n")
 end
@@ -891,6 +1048,7 @@ local function decode_ledger(payload)
     local seen_ids = {}
     local saw_scale = false
     local record_count = 0
+    local pending_parts = {}
     for i = 2, #lines do
         local f = split_text(lines[i], "|")
         local tag = f[1]
@@ -925,6 +1083,8 @@ local function decode_ledger(payload)
                     record_count += 1
                 end
             end
+        elseif tag == "P" and f[2] ~= nil and f[3] ~= nil then
+            pending_parts[f[2]] = f[3]
         elseif tag == "X" and f[2] ~= nil and f[3] ~= nil and f[4] ~= nil and f[5] ~= nil then
             local kind = f[2]
             local hash = string.upper(f[3])
@@ -962,6 +1122,24 @@ local function decode_ledger(payload)
                         record_count += 1
                     end
                 end
+            end
+        end
+    end
+    for rec_id, payload in pairs(pending_parts) do
+        for _, rec in ipairs(fresh.vehicles) do
+            if rec.id == rec_id then
+                CUSTOM.defaults(rec)
+                for entry in string.gmatch(payload, "[^;]+") do
+                    local eq = string.find(entry, "=", 1, true)
+                    if eq ~= nil then
+                        local slot_num = tonumber(string.sub(entry, 1, eq - 1), 16)
+                        local item_num = tonumber(string.sub(entry, eq + 1), 16)
+                        if slot_num ~= nil and item_num ~= nil and slot_num ~= 0 and item_num ~= 0 then
+                            rec.parts[slot_num] = item_num
+                        end
+                    end
+                end
+                break
             end
         end
     end
@@ -1569,6 +1747,7 @@ end
 
 local active_app = nil
 local notices = { aero = "", marine = "" }
+local preview_checks = {}
 local balances = { bank = nil, wallet = nil }
 local current_info = nil
 local pending_action = nil
@@ -3162,6 +3341,8 @@ handle_back = function(which)
             go_screen(which, "vehicle", { id = id })
         elseif v.screen == "customize" and v.nav ~= nil and v.nav.id ~= nil then
             go_screen(which, "vehicle", { id = v.nav.id })
+        elseif (v.screen == "livery" or v.screen == "parts") and v.nav ~= nil and v.nav.id ~= nil then
+            queue(which, { op = if v.screen == "livery" then "cancel_livery" else "cancel_parts", id = v.nav.id })
         elseif v.screen == "vehicle" and v.nav ~= nil and v.nav.back ~= nil then
             go_screen(which, "main")
         else
@@ -3449,6 +3630,8 @@ rebuild_rows = function(which)
         else
             info("Stored: " .. venue_name)
             info("Finish: " .. fit(CUSTOM.paint_text(rec), 30))
+            info("Livery: " .. (if rec.livery_hash ~= 0 then "Custom" else "Factory"))
+            info("Body parts: " .. (if CUSTOM.parts_count(rec) > 0 then tostring(CUSTOM.parts_count(rec)) .. " fitted" else "Factory"))
             info("Tuning: " .. fit(CUSTOM.tuning_text(rec), 30))
             local venues = owned_venues(which)
             if #venues > 1 then
@@ -3567,6 +3750,26 @@ rebuild_rows = function(which)
                 info("Retrieve this " .. string.lower(kind_label(rec.kind)) .. " to choose a body kit & livery style.")
             end
         end
+        if live_ok then
+            action("Browse liveries", "Live preview", function()
+                queue(which, {
+                    op = "open_livery",
+                    id = rec.id,
+                    back_draft = CUSTOM.copy_draft(draft),
+                    back_presets = presets,
+                })
+            end)
+            action("Body parts", "Live preview", function()
+                queue(which, {
+                    op = "open_parts",
+                    id = rec.id,
+                    back_draft = CUSTOM.copy_draft(draft),
+                    back_presets = presets,
+                })
+            end)
+        else
+            info("Retrieve it for live livery and body-part previews.")
+        end
         header("Performance")
         local power_choices = {}
         for i, t in ipairs(CUSTOM.power) do
@@ -3621,6 +3824,135 @@ rebuild_rows = function(which)
         end)
         action("Back", "", function()
             queue(which, { op = "open_vehicle", id = rec.id })
+        end)
+    elseif v.screen == "livery" then
+        local nav = v.nav
+        local rec = if nav ~= nil and nav.id ~= nil then find_owned_record(which, nav.id) else nil
+        local items = if nav ~= nil and type(nav.items) == "table" then nav.items else {}
+        if rec == nil or #items == 0 then
+            go_screen(which, "vehicle", { id = if rec ~= nil then rec.id else (if nav ~= nil then nav.id else nil) })
+            return
+        end
+        local idx = math.clamp(math.floor(tonumber(nav.index) or 1), 1, #items)
+        nav.index = idx
+        local page_size = CUSTOM.LIVERY_PAGE_SIZE
+        local page = math.floor((idx - 1) / page_size) + 1
+        local pages = math.max(1, math.ceil(#items / page_size))
+        local start_i = (page - 1) * page_size + 1
+        photo(vehicle_photo(rec.catalog_id, rec.kind), string.upper(kind_label(rec.kind)), {
+            rec.label,
+            kind_label(rec.kind),
+            "Livery " .. tostring(idx) .. " of " .. tostring(#items),
+        }, rec.label)
+        if notices[which] ~= "" then
+            note(fit(notices[which], 40))
+        end
+        header("Livery - " .. fit(rec.label, 20))
+        info("Live preview: left/right refits your active vehicle instantly.")
+        info(("Livery %d of %d  |  Page %d/%d"):format(idx, #items, page, pages))
+        local labels = {}
+        local last_i = math.min(start_i + page_size - 1, #items)
+        local fitted_hash = if rec.livery_hash ~= 0 then rec.livery_hash else (tonumber(nav.original_livery) or 0)
+        for n = start_i, last_i do
+            labels[#labels + 1] = "Livery #" .. tostring(n) .. (if items[n] == fitted_hash then " (saved)" else "")
+        end
+        choice("Livery", labels, idx - start_i + 1, function(next_idx)
+            local prev_index = idx
+            nav.index = start_i + next_idx - 1
+            queue(which, { op = "preview_livery", id = rec.id, prev_index = prev_index })
+        end)
+        info("Fitting fee " .. format_money(CUSTOM.price(CUSTOM.livery_price)) .. " when saved.")
+        action("Previous page", if page > 1 then "Page " .. tostring(page - 1) else "", function()
+            queue(which, { op = "livery_page", id = rec.id, delta = -1, prev_index = idx })
+        end)
+        action("Next page", if page < pages then "Page " .. tostring(page + 1) else "", function()
+            queue(which, { op = "livery_page", id = rec.id, delta = 1, prev_index = idx })
+        end)
+        if pages > 10 then
+            action("Back 10 pages", if page > 10 then "Page " .. tostring(page - 10) else "", function()
+                queue(which, { op = "livery_page", id = rec.id, delta = -10, prev_index = idx })
+            end)
+            action("Forward 10 pages", if page + 10 <= pages then "Page " .. tostring(page + 10) else "", function()
+                queue(which, { op = "livery_page", id = rec.id, delta = 10, prev_index = idx })
+            end)
+        end
+        action("Random livery", "Preview", function()
+            queue(which, { op = "livery_random", id = rec.id, prev_index = idx })
+        end)
+        action("Save livery", price_short(CUSTOM.price(CUSTOM.livery_price)), function()
+            queue(which, { op = "save_livery", id = rec.id })
+        end)
+        action("Cancel preview", "", function()
+            queue(which, { op = "cancel_livery", id = rec.id })
+        end)
+    elseif v.screen == "parts" then
+        local nav = v.nav
+        local rec = if nav ~= nil and nav.id ~= nil then find_owned_record(which, nav.id) else nil
+        local slots = if nav ~= nil and type(nav.slots) == "table" then nav.slots else {}
+        if rec == nil or #slots == 0 then
+            go_screen(which, "vehicle", { id = if rec ~= nil then rec.id else (if nav ~= nil then nav.id else nil) })
+            return
+        end
+        local slot_idx = math.clamp(math.floor(tonumber(nav.slot_index) or 1), 1, #slots)
+        nav.slot_index = slot_idx
+        if type(nav.draft) ~= "table" then
+            nav.draft = {}
+        end
+        local slot = slots[slot_idx]
+        local items = slot.items
+        local original = tonumber(slot.original) or 0
+        local labels = {}
+        for i, item in ipairs(items) do
+            labels[i] = "Option #" .. tostring(i) .. (if item == original then " (fitted)" else "")
+        end
+        local chosen = nav.draft[slot.hash] or slot.chosen
+        local chosen_idx = 1
+        for i, item in ipairs(items) do
+            if item == chosen then
+                chosen_idx = i
+                break
+            end
+        end
+        photo(vehicle_photo(rec.catalog_id, rec.kind), string.upper(kind_label(rec.kind)), {
+            rec.label,
+            kind_label(rec.kind),
+            "Part: " .. slot.name,
+        }, rec.label)
+        if notices[which] ~= "" then
+            note(fit(notices[which], 40))
+        end
+        header("Body parts - " .. fit(rec.label, 20))
+        info("Live preview: pick a part slot, then left/right swaps the part on your vehicle.")
+        local slot_names = {}
+        for i, s in ipairs(slots) do
+            slot_names[i] = fit(s.name, 22)
+        end
+        choice("Part slot", slot_names, slot_idx, function(next_idx)
+            nav.slot_index = next_idx
+        end)
+        choice(fit(slot.name, 24), labels, chosen_idx, function(next_idx)
+            local prev_draft = nav.draft[slot.hash]
+            nav.draft[slot.hash] = slot.items[next_idx]
+            queue(which, { op = "preview_part", id = rec.id, prev_draft = prev_draft })
+        end)
+        info(("%s  |  %d option(s)"):format(slot.name, #items))
+        local changed_count = 0
+        for _, s in ipairs(slots) do
+            local d = nav.draft[s.hash]
+            if d ~= nil and d ~= s.original then
+                changed_count += 1
+            end
+        end
+        local part_total = changed_count * CUSTOM.price(CUSTOM.part_price)
+        info("Changed parts: " .. tostring(changed_count) .. "  |  " .. format_money(part_total))
+        action("Save body parts", if part_total > 0 then price_short(part_total) else "No charge", function()
+            queue(which, { op = "save_parts", id = rec.id })
+        end)
+        action("Reset preview", "Restore", function()
+            queue(which, { op = "reset_parts", id = rec.id })
+        end)
+        action("Cancel preview", "", function()
+            queue(which, { op = "cancel_parts", id = rec.id })
         end)
     elseif v.screen == "sell" then
         local rec = if v.nav ~= nil and v.nav.id ~= nil then find_owned_record(which, v.nav.id) else nil
@@ -4093,6 +4425,11 @@ end
 
 CUSTOM.PAINT1_SLOT = 0xFDB508CB
 CUSTOM.PAINT2_SLOT = 0x96853611
+CUSTOM.LIVERY_SLOT = 0x805D8F10
+CUSTOM.LIVERY_PAGE_SIZE = 12
+CUSTOM.PART_MIN_OPTIONS = 2
+CUSTOM.PART_MAX_OPTIONS = 24
+CUSTOM.PART_MAX_SLOTS = 64
 
 function CUSTOM.read_u32_array(buf)
     local out = {}
@@ -4109,23 +4446,21 @@ function CUSTOM.read_u32_array(buf)
     end
     local count = buffer.readu32(hdr, 8)
     local stride = buffer.readu32(hdr, 16)
-    if count == nil or count < 1 or count > 1024 or stride == nil or stride < 4 or stride > 64 then
+    if count == nil or count < 1 or count > 8192 or stride == nil or stride < 4 or stride > 64 then
         return out
     end
-    local total = count * stride
-    if total > 4096 then
-        count = math.floor(4096 / stride)
-        total = count * stride
-    end
-    if count < 1 then
-        return out
-    end
-    local data = vise.memory.read(addr + 0x28, total)
-    if data == nil then
-        return out
-    end
-    for i = 0, count - 1 do
-        out[i + 1] = buffer.readu32(data, i * stride)
+    local per_chunk = math.max(1, math.floor(4096 / stride))
+    local done = 0
+    while done < count do
+        local n = math.min(per_chunk, count - done)
+        local data = vise.memory.read(addr + 0x28 + done * stride, n * stride)
+        if data == nil then
+            break
+        end
+        for i = 0, n - 1 do
+            out[done + i + 1] = buffer.readu32(data, i * stride)
+        end
+        done += n
     end
     return out
 end
@@ -4227,6 +4562,56 @@ function CUSTOM.apply_paint(veh, rec)
     return applied
 end
 
+function CUSTOM.add_mod_item(veh, item_hash)
+    if item_hash == nil or item_hash == 0 or not entity_exists(veh) then
+        return false
+    end
+    -- 3-arg ABI: the trailing flag is the non-forced apply path (0).
+    local ok = pcall(vise.native.call, "VEHICLE::_ADD_MOD_ITEM_TO_VEHICLE", "h,u32,i32->", veh, item_hash, 0)
+    return ok == true
+end
+
+function CUSTOM.remove_mod_item(veh, item_hash)
+    if item_hash == nil or item_hash == 0 or not entity_exists(veh) then
+        return false
+    end
+    local ok = pcall(vise.native.call, "VEHICLE::_REMOVE_MOD_ITEM_FROM_VEHICLE", "h,u32->", veh, item_hash)
+    return ok == true
+end
+
+function CUSTOM.apply_livery(veh, rec)
+    if rec == nil or not entity_exists(veh) then
+        return false
+    end
+    CUSTOM.defaults(rec)
+    if rec.livery_hash ~= 0 then
+        return CUSTOM.add_mod_item(veh, rec.livery_hash)
+    end
+    return false
+end
+
+function CUSTOM.apply_parts(veh, rec)
+    if rec == nil or not entity_exists(veh) then
+        return 0
+    end
+    CUSTOM.defaults(rec)
+    local applied = 0
+    local keys = {}
+    for slot_hash in pairs(rec.parts) do
+        table.insert(keys, tonumber(slot_hash) or 0)
+    end
+    table.sort(keys)
+    for _, slot_hash in ipairs(keys) do
+        local item_hash = tonumber(rec.parts[slot_hash] or rec.parts[string.format("%08X", slot_hash)])
+        if item_hash ~= nil and item_hash ~= 0 then
+            if CUSTOM.add_mod_item(veh, item_hash) then
+                applied += 1
+            end
+        end
+    end
+    return applied
+end
+
 function CUSTOM.apply_tuning(veh, rec)
     if rec == nil or not entity_exists(veh) then
         return
@@ -4277,6 +4662,8 @@ function CUSTOM.apply_on_spawn(rec_id, veh, rec)
         CUSTOM.pending[rec_id] = { handle = veh, delay = 0.55 }
     else
         CUSTOM.apply_paint(veh, rec)
+        CUSTOM.apply_livery(veh, rec)
+        CUSTOM.apply_parts(veh, rec)
         CUSTOM.apply_tuning(veh, rec)
     end
 end
@@ -4286,6 +4673,8 @@ function CUSTOM.apply_live_paint_tuning(rec_id, veh, rec)
         return
     end
     CUSTOM.apply_paint(veh, rec)
+    CUSTOM.apply_livery(veh, rec)
+    CUSTOM.apply_parts(veh, rec)
     CUSTOM.apply_tuning(veh, rec)
     CUSTOM.pending[rec_id] = nil
 end
@@ -4326,9 +4715,225 @@ function CUSTOM.update_pending(dt)
             end
             if rec ~= nil then
                 CUSTOM.apply_paint(job.handle, rec)
+                CUSTOM.apply_livery(job.handle, rec)
+                CUSTOM.apply_parts(job.handle, rec)
                 CUSTOM.apply_tuning(job.handle, rec)
                 strip_vehicle_tracker(job.handle, rec.label)
                 vise.log("leonida_registry: workshop refit applied to " .. tostring(rec.id))
+            end
+        end
+    end
+end
+
+CUSTOM.EXCLUDED_PART_SLOTS = {
+    [0xFDB508CB] = true, -- PAINT1_COLOUR
+    [0x96853611] = true, -- PAINT2_COLOUR
+    [0x5A3D8325] = true, -- PAINT3_COLOUR
+    [0x32A87BF6] = true, -- secondary/accent paint
+    [0x805D8F10] = true, -- LIVERY (has its own browser)
+    [0x8C570222] = true, -- TRACKER
+}
+CUSTOM.EXCLUDED_PART_NAMES = {
+    ["Alarm"] = true,
+    ["Aero"] = true,
+    ["Bodyshell"] = true,
+    ["Brakes"] = true,
+    ["Cargo"] = true,
+    ["Chassis"] = true,
+    ["Dirt"] = true,
+    ["Drive"] = true,
+    ["Engine"] = true,
+    ["Flag"] = true,
+    ["Fuel_tank"] = true,
+    ["Glass"] = true,
+    ["Handling"] = true,
+    ["Induction"] = true,
+    ["Livery"] = true,
+    ["Radio"] = true,
+    ["Rental"] = true,
+    ["Sfx"] = true,
+    ["Sprocket"] = true,
+    ["Suspension"] = true,
+    ["Towing"] = true,
+    ["Tracker"] = true,
+    ["Transmission"] = true,
+    ["Truckbed"] = true,
+    ["Turret"] = true,
+    ["Turret1"] = true,
+    ["Utility"] = true,
+    ["Wear"] = true,
+    ["Weight"] = true,
+}
+
+function CUSTOM.cur_slot(veh, slot)
+    if not entity_exists(veh) then
+        return 0
+    end
+    local ok, val = pcall(
+        vise.native.call,
+        "VEHICLE::_GET_CURRENT_MOD_ITEM_IN_SLOT_ON_VEHICLE",
+        "h,u32->u32",
+        veh,
+        slot
+    )
+    if ok and val then
+        return tonumber(val) or 0
+    end
+    return 0
+end
+
+function CUSTOM.list_slots(veh)
+    local out = buffer.create(16)
+    local ok = pcall(vise.native.call, "VEHICLE::_GET_MOD_SLOTS_FOR_VEHICLE", "h,buf->", veh, out)
+    if not ok then
+        return {}
+    end
+    return CUSTOM.read_u32_array(out)
+end
+
+function CUSTOM.slot_label(slot)
+    local known = CUSTOM.slot_names[slot]
+    if type(known) ~= "string" or known == "" then
+        return nil
+    end
+    return CUSTOM.slot_pretty[known] or known
+end
+
+function CUSTOM.build_part_slots(veh, rec)
+    local out = {}
+    if not entity_exists(veh) or rec == nil then
+        return out
+    end
+    CUSTOM.defaults(rec)
+    for _, slot in ipairs(CUSTOM.list_slots(veh)) do
+        if not CUSTOM.EXCLUDED_PART_SLOTS[slot] then
+            local raw_name = CUSTOM.slot_names[slot]
+            local name = CUSTOM.slot_label(slot)
+            if name ~= nil and not CUSTOM.EXCLUDED_PART_NAMES[raw_name] and not CUSTOM.EXCLUDED_PART_NAMES[name] then
+                local items = CUSTOM.list_slot_items(veh, slot)
+                if #items >= CUSTOM.PART_MIN_OPTIONS and #items <= CUSTOM.PART_MAX_OPTIONS then
+                    local original = CUSTOM.cur_slot(veh, slot)
+                    local function has_item(h)
+                        for _, it in ipairs(items) do
+                            if it == h then
+                                return true
+                            end
+                        end
+                        return false
+                    end
+                    local saved = tonumber(rec.parts[slot]) or 0
+                    local chosen = if saved ~= 0 and has_item(saved) then saved
+                        elseif original ~= 0 and has_item(original) then original
+                        else items[1]
+                    table.insert(out, {
+                        hash = slot,
+                        name = name,
+                        items = items,
+                        original = original,
+                        chosen = chosen,
+                    })
+                    if #out >= CUSTOM.PART_MAX_SLOTS then
+                        break
+                    end
+                end
+            end
+        end
+    end
+    return out
+end
+
+local function update_preview_checks(dt)
+    if next(preview_checks) == nil then
+        return
+    end
+    local done = {}
+    for which, check in pairs(preview_checks) do
+        check.timer = (check.timer or 0.0) - dt
+        if check.timer <= 0.0 then
+            table.insert(done, which)
+        end
+    end
+    for _, which in ipairs(done) do
+        local check = preview_checks[which]
+        preview_checks[which] = nil
+        if check ~= nil then
+            local handle = live_vehicles[check.id]
+            if handle ~= nil and entity_exists(handle) then
+                local current = CUSTOM.cur_slot(handle, check.slot_hash)
+                if current ~= check.item_hash then
+                    local v = views[which]
+                    if v ~= nil and v.nav ~= nil and v.nav.id == check.id then
+                        if check.kind == "livery" and v.screen == "livery" then
+                            if check.prev_index ~= nil then
+                                v.nav.index = check.prev_index
+                            end
+                            notices[which] = "That livery isn't available for this model."
+                            rebuild_rows(which)
+                        elseif check.kind == "part" and v.screen == "parts" and type(v.nav.draft) == "table" then
+                            local slot = nil
+                            for _, s in ipairs(v.nav.slots or {}) do
+                                if s.hash == check.slot_hash then
+                                    slot = s
+                                    break
+                                end
+                            end
+                            if slot ~= nil then
+                                for i, it in ipairs(slot.items) do
+                                    if it == check.item_hash then
+                                        table.remove(slot.items, i)
+                                        break
+                                    end
+                                end
+                                local fallback = nil
+                                if type(check.prev_draft) == "number" then
+                                    for _, it in ipairs(slot.items) do
+                                        if it == check.prev_draft then
+                                            fallback = it
+                                            break
+                                        end
+                                    end
+                                end
+                                if fallback == nil and slot.original ~= 0 then
+                                    for _, it in ipairs(slot.items) do
+                                        if it == slot.original then
+                                            fallback = it
+                                            break
+                                        end
+                                    end
+                                end
+                                if fallback == nil and #slot.items > 0 then
+                                    fallback = slot.items[1]
+                                end
+                                if fallback ~= nil and fallback ~= slot.original then
+                                    v.nav.draft[slot.hash] = fallback
+                                    if fallback ~= check.prev_draft then
+                                        CUSTOM.add_mod_item(handle, fallback)
+                                        preview_checks[which] = {
+                                            kind = "part",
+                                            id = check.id,
+                                            slot_hash = slot.hash,
+                                            item_hash = fallback,
+                                            prev_draft = nil,
+                                            timer = 0.22,
+                                        }
+                                    end
+                                else
+                                    v.nav.draft[slot.hash] = nil
+                                    if type(check.prev_draft) == "number" and check.prev_draft ~= slot.original then
+                                        if slot.original ~= 0 then
+                                            CUSTOM.add_mod_item(handle, slot.original)
+                                        else
+                                            CUSTOM.remove_mod_item(handle, check.prev_draft)
+                                        end
+                                    end
+                                end
+                                slot.chosen = fallback or slot.chosen
+                                notices[which] = "That part isn't available for this model."
+                                rebuild_rows(which)
+                            end
+                        end
+                    end
+                end
             end
         end
     end
@@ -5014,6 +5619,360 @@ local function process_pending_action()
             go_screen(which, "customize", { id = rec.id, draft = CUSTOM.draft_from(rec), presets = presets })
         end
         return
+    elseif op == "open_livery" then
+        local rec = if action.id ~= nil then find_owned_record(which, action.id) else nil
+        local handle = if rec ~= nil then live_vehicles[rec.id] else nil
+        if rec == nil or rec.destroyed or handle == nil or not entity_exists(handle) then
+            notices[which] = "Retrieve it first to preview liveries."
+            rebuild_rows(which)
+            return
+        end
+        CUSTOM.defaults(rec)
+        local items = CUSTOM.list_slot_items(handle, CUSTOM.LIVERY_SLOT)
+        if #items == 0 then
+            notices[which] = "No liveries available for this vehicle."
+            rebuild_rows(which)
+            return
+        end
+        local original = CUSTOM.cur_slot(handle, CUSTOM.LIVERY_SLOT)
+        local idx = 0
+        if rec.livery_hash ~= 0 then
+            for i, item in ipairs(items) do
+                if item == rec.livery_hash then
+                    idx = i
+                    break
+                end
+            end
+        end
+        if idx == 0 and original ~= 0 then
+            for i, item in ipairs(items) do
+                if item == original then
+                    idx = i
+                    break
+                end
+            end
+        end
+        if idx == 0 then
+            idx = 1
+        end
+        preview_checks[which] = nil
+        notices[which] = ""
+        go_screen(which, "livery", {
+            id = rec.id,
+            items = items,
+            index = idx,
+            original_livery = original,
+            back_draft = action.back_draft,
+            back_presets = action.back_presets,
+        })
+        return
+    elseif op == "preview_livery" or op == "livery_page" or op == "livery_random" then
+        local v = views[which]
+        local nav = v.nav
+        local rec = if nav ~= nil and nav.id ~= nil then find_owned_record(which, nav.id) else nil
+        local handle = if rec ~= nil then live_vehicles[rec.id] else nil
+        if rec == nil or nav == nil or type(nav.items) ~= "table" or #nav.items == 0 then
+            return
+        end
+        if op == "livery_page" then
+            local page_size = CUSTOM.LIVERY_PAGE_SIZE
+            local pages = math.max(1, math.ceil(#nav.items / page_size))
+            local page = math.floor(((tonumber(nav.index) or 1) - 1) / page_size) + 1
+            local next_page = math.clamp(page + (math.floor(tonumber(action.delta) or 0)), 1, pages)
+            nav.index = (next_page - 1) * page_size + 1
+        elseif op == "livery_random" then
+            nav.index = math.random(1, #nav.items)
+        else
+            nav.index = math.clamp(math.floor(tonumber(nav.index) or 1), 1, #nav.items)
+        end
+        local item = nav.items[nav.index]
+        notices[which] = ""
+        if item ~= nil and handle ~= nil and entity_exists(handle) then
+            CUSTOM.add_mod_item(handle, item)
+            nav.preview_livery = item
+            preview_checks[which] = {
+                kind = "livery",
+                id = rec.id,
+                slot_hash = CUSTOM.LIVERY_SLOT,
+                item_hash = item,
+                prev_index = tonumber(action.prev_index),
+                timer = 0.22,
+            }
+        end
+        rebuild_rows(which)
+        return
+    elseif op == "save_livery" then
+        local v = views[which]
+        local nav = v.nav
+        local rec = if nav ~= nil and nav.id ~= nil then find_owned_record(which, nav.id) else nil
+        local handle = if rec ~= nil then live_vehicles[rec.id] else nil
+        preview_checks[which] = nil
+        if rec == nil or rec.destroyed or nav == nil or type(nav.items) ~= "table" or #nav.items == 0 then
+            go_screen(which, "main")
+            return
+        end
+        CUSTOM.defaults(rec)
+        local idx = math.clamp(math.floor(tonumber(nav.index) or 1), 1, #nav.items)
+        local item = nav.items[idx]
+        if handle == nil or not entity_exists(handle) then
+            notices[which] = "Retrieve it again to fit a livery."
+            go_screen(which, "vehicle", { id = rec.id })
+            return
+        end
+        if CUSTOM.cur_slot(handle, CUSTOM.LIVERY_SLOT) ~= item then
+            notices[which] = "That livery isn't available for this model."
+            rebuild_rows(which)
+            return
+        end
+        if item == rec.livery_hash then
+            notices[which] = "Livery already fitted."
+            go_screen(which, "customize", {
+                id = rec.id,
+                draft = nav.back_draft or CUSTOM.draft_from(rec),
+                presets = nav.back_presets or {},
+            })
+            return
+        end
+        local price = CUSTOM.price(CUSTOM.livery_price)
+        if price > 0 then
+            local paid, err = charge_money(price)
+            refresh_balances()
+            if not paid then
+                notices[which] = tostring(err or "Not enough money.")
+                rebuild_rows(which)
+                return
+            end
+        end
+        rec.livery_hash = item
+        mark_dirty()
+        notices[which] = ""
+        EXTRA.build_receipt(which, {
+            title = "Customs receipt",
+            lines = {
+                "Item: " .. rec.label,
+                "Type: " .. kind_label(rec.kind),
+                (if rec.kind == "boat" then "Slip no.: " else "Tail no.: ") .. tostring(rec.reg or "-"),
+                ("Livery: #%d of %d"):format(idx, #nav.items),
+                "Paid: " .. format_money(price),
+            },
+            footer = "Livery fitted.",
+        })
+        EXTRA.notify(
+            EXTRA.app_title(which),
+            "Customs livery fitted: " .. rec.label .. " (" .. tostring(rec.reg or "") .. ")."
+        )
+        EXTRA.try_phone_call(EXTRA.app_title(which), "Customs livery fitted", 6)
+        vise.log("leonida_registry: livery fitted " .. rec.id .. " item " .. string.format("%08X", item))
+        go_screen(which, "receipt", {})
+        return
+    elseif op == "cancel_livery" then
+        local v = views[which]
+        local nav = v.nav
+        local rec = if nav ~= nil and nav.id ~= nil then find_owned_record(which, nav.id) else nil
+        local handle = if rec ~= nil then live_vehicles[rec.id] else nil
+        preview_checks[which] = nil
+        if rec ~= nil and handle ~= nil and entity_exists(handle) and nav ~= nil then
+            local original = tonumber(nav.original_livery) or 0
+            local preview = tonumber(nav.preview_livery) or 0
+            if original ~= 0 then
+                CUSTOM.add_mod_item(handle, original)
+            elseif preview ~= 0 then
+                CUSTOM.remove_mod_item(handle, preview)
+            end
+        end
+        if rec ~= nil then
+            notices[which] = ""
+            go_screen(which, "customize", {
+                id = rec.id,
+                draft = nav ~= nil and nav.back_draft or CUSTOM.draft_from(rec),
+                presets = nav ~= nil and nav.back_presets or {},
+            })
+        else
+            go_screen(which, "main")
+        end
+        return
+    elseif op == "open_parts" then
+        local rec = if action.id ~= nil then find_owned_record(which, action.id) else nil
+        local handle = if rec ~= nil then live_vehicles[rec.id] else nil
+        if rec == nil or rec.destroyed or handle == nil or not entity_exists(handle) then
+            notices[which] = "Retrieve it first to preview body parts."
+            rebuild_rows(which)
+            return
+        end
+        CUSTOM.defaults(rec)
+        local slots = CUSTOM.build_part_slots(handle, rec)
+        if #slots == 0 then
+            notices[which] = "No body-part slots available for this vehicle."
+            rebuild_rows(which)
+            return
+        end
+        preview_checks[which] = nil
+        notices[which] = ""
+        go_screen(which, "parts", {
+            id = rec.id,
+            slots = slots,
+            slot_index = 1,
+            draft = {},
+            back_draft = action.back_draft,
+            back_presets = action.back_presets,
+        })
+        return
+    elseif op == "preview_part" then
+        local v = views[which]
+        local nav = v.nav
+        local rec = if nav ~= nil and nav.id ~= nil then find_owned_record(which, nav.id) else nil
+        local handle = if rec ~= nil then live_vehicles[rec.id] else nil
+        if rec == nil or nav == nil or type(nav.slots) ~= "table" or #nav.slots == 0 then
+            return
+        end
+        local slot = nav.slots[math.clamp(math.floor(tonumber(nav.slot_index) or 1), 1, #nav.slots)]
+        notices[which] = ""
+        if slot ~= nil and type(nav.draft) == "table" then
+            local item = nav.draft[slot.hash]
+            if item ~= nil and handle ~= nil and entity_exists(handle) then
+                CUSTOM.add_mod_item(handle, item)
+                preview_checks[which] = {
+                    kind = "part",
+                    id = rec.id,
+                    slot_hash = slot.hash,
+                    item_hash = item,
+                    prev_draft = action.prev_draft,
+                    timer = 0.22,
+                }
+            end
+        end
+        rebuild_rows(which)
+        return
+    elseif op == "reset_parts" then
+        local v = views[which]
+        local nav = v.nav
+        local rec = if nav ~= nil and nav.id ~= nil then find_owned_record(which, nav.id) else nil
+        local handle = if rec ~= nil then live_vehicles[rec.id] else nil
+        preview_checks[which] = nil
+        if rec ~= nil and nav ~= nil and type(nav.slots) == "table" and type(nav.draft) == "table" then
+            if handle ~= nil and entity_exists(handle) then
+                for _, s in ipairs(nav.slots) do
+                    local d = nav.draft[s.hash]
+                    if d ~= nil and d ~= s.original then
+                        if s.original ~= 0 then
+                            CUSTOM.add_mod_item(handle, s.original)
+                        else
+                            CUSTOM.remove_mod_item(handle, d)
+                        end
+                    end
+                end
+            end
+            nav.draft = {}
+            notices[which] = ""
+            rebuild_rows(which)
+        end
+        return
+    elseif op == "cancel_parts" then
+        local v = views[which]
+        local nav = v.nav
+        local rec = if nav ~= nil and nav.id ~= nil then find_owned_record(which, nav.id) else nil
+        local handle = if rec ~= nil then live_vehicles[rec.id] else nil
+        preview_checks[which] = nil
+        if rec ~= nil and nav ~= nil and type(nav.slots) == "table" and type(nav.draft) == "table" then
+            if handle ~= nil and entity_exists(handle) then
+                for _, s in ipairs(nav.slots) do
+                    local d = nav.draft[s.hash]
+                    if d ~= nil and d ~= s.original then
+                        if s.original ~= 0 then
+                            CUSTOM.add_mod_item(handle, s.original)
+                        else
+                            CUSTOM.remove_mod_item(handle, d)
+                        end
+                    end
+                end
+            end
+        end
+        if rec ~= nil then
+            notices[which] = ""
+            go_screen(which, "customize", {
+                id = rec.id,
+                draft = nav ~= nil and nav.back_draft or CUSTOM.draft_from(rec),
+                presets = nav ~= nil and nav.back_presets or {},
+            })
+        else
+            go_screen(which, "main")
+        end
+        return
+    elseif op == "save_parts" then
+        local v = views[which]
+        local nav = v.nav
+        local rec = if nav ~= nil and nav.id ~= nil then find_owned_record(which, nav.id) else nil
+        local handle = if rec ~= nil then live_vehicles[rec.id] else nil
+        if rec == nil or rec.destroyed or nav == nil or type(nav.slots) ~= "table" or #nav.slots == 0 then
+            go_screen(which, "main")
+            return
+        end
+        CUSTOM.defaults(rec)
+        preview_checks[which] = nil
+        if type(nav.draft) ~= "table" then
+            nav.draft = {}
+        end
+        if handle == nil or not entity_exists(handle) then
+            notices[which] = "Retrieve it again to fit body parts."
+            go_screen(which, "vehicle", { id = rec.id })
+            return
+        end
+        local updates = {}
+        local changed_count = 0
+        local skipped_invalid = 0
+        for _, s in ipairs(nav.slots) do
+            local d = nav.draft[s.hash]
+            if d ~= nil and d ~= s.original then
+                if CUSTOM.cur_slot(handle, s.hash) == d then
+                    updates[s.hash] = d
+                    changed_count += 1
+                else
+                    nav.draft[s.hash] = nil
+                    skipped_invalid += 1
+                end
+            end
+        end
+        if changed_count == 0 then
+            notices[which] = if skipped_invalid > 0
+                then "That part isn't available for this model."
+                else "No body-part changes to save."
+            rebuild_rows(which)
+            return
+        end
+        local total = changed_count * CUSTOM.price(CUSTOM.part_price)
+        if total > 0 then
+            local paid, err = charge_money(total)
+            refresh_balances()
+            if not paid then
+                notices[which] = tostring(err or "Not enough money.")
+                rebuild_rows(which)
+                return
+            end
+        end
+        for slot_hash, item_hash in pairs(updates) do
+            rec.parts[slot_hash] = item_hash
+        end
+        mark_dirty()
+        notices[which] = ""
+        EXTRA.build_receipt(which, {
+            title = "Customs receipt",
+            lines = {
+                "Item: " .. rec.label,
+                "Type: " .. kind_label(rec.kind),
+                (if rec.kind == "boat" then "Slip no.: " else "Tail no.: ") .. tostring(rec.reg or "-"),
+                "Body parts fitted: " .. tostring(changed_count),
+                "Paid: " .. format_money(total),
+            },
+            footer = "Body parts saved.",
+        })
+        EXTRA.notify(
+            EXTRA.app_title(which),
+            "Customs body parts fitted: " .. rec.label .. " (" .. tostring(rec.reg or "") .. ")."
+        )
+        EXTRA.try_phone_call(EXTRA.app_title(which), "Customs body parts fitted", 6)
+        vise.log("leonida_registry: body parts saved " .. rec.id .. " changed " .. tostring(changed_count))
+        go_screen(which, "receipt", {})
+        return
     end
 
     if op == "buy_property" then
@@ -5614,6 +6573,7 @@ end
 
 local function bridge_back(which)
     handle_back(which)
+    process_pending_action()
     if apps[which] == nil or not apps[which].visible then
         return { close = true }
     end
@@ -5702,6 +6662,7 @@ vise.on_tick(function(dt)
         end
         advance_spawn_job(step)
         CUSTOM.update_pending(step)
+        update_preview_checks(step)
         update_airport_access(step)
         update_hangar_doors(step)
         VEHICLE_GUARD.update_prompts(step)
