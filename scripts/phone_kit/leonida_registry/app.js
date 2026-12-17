@@ -17,6 +17,12 @@
       title: 'Berth Control', tagline: 'No slip-ups.', badge: 'CAPTAIN',
       header: '/leonida_registry/art/berthcontrol-header.png',
     },
+    'yachts-baby': {
+      icon: '/leonida_registry/icons/yachtsbaby.png',
+      title: 'Yachts Baby!', tagline: "Because you're worth it.", badge: 'TYCOON',
+      header: '/leonida_registry/art/yachtsbaby-header.png',
+      splash: 'Chilling the champagne...',
+    },
   }[APP] || {};
 
   const PREVIEW = window.__LR_PREVIEW__ || null;
@@ -62,7 +68,7 @@
     const bar = el('div', 'splash-bar');
     bar.appendChild(el('i'));
     wrap.appendChild(bar);
-    wrap.appendChild(el('div', 'splash-note', 'Opening your registry...'));
+    wrap.appendChild(el('div', 'splash-note', ART.splash || 'Opening your registry...'));
     body.replaceChildren(wrap);
   }
 

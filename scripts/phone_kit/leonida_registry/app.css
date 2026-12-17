@@ -42,6 +42,52 @@ html, body {
   --brand: #2C8783; --brand-fill: #1E716E; --accent-text: #175F5D; --price: #9C2E5A;
   --line: #B6C7C5; --soft: #C2D2CF; --soft-edge: #ABC0BD; --footer-bg: #152E36; --footer-text: #ffffff;
 }
+/* Yachts Baby: midnight-and-champagne private members' club. */
+.screen.yacht {
+  --paper: #0C0F16; --card: #161B25; --ink: #F4E8CE; --muted: #A99B82;
+  --brand: #C9A44C; --brand-fill: #B48A3C; --accent-text: #E6C477; --price: #F1D48B;
+  --line: #2B3040; --soft: #1C2230; --soft-edge: #394153; --footer-bg: #07090E; --footer-text: #F4E8CE;
+}
+.screen.yacht .row.balance {
+  background: linear-gradient(135deg, #D7B15B 0%, #9B732B 100%); color: #140F06;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,0.25);
+}
+.screen.yacht .bal-cell.cash { border-left-color: rgba(20,15,6,0.28); }
+.screen.yacht .row.photo { box-shadow: inset 0 0 0 1px rgba(230,196,119,0.35); background: #111622; }
+.screen.yacht .row.photo > img { filter: brightness(0.92) saturate(0.92) contrast(1.02); }
+.screen.yacht .row.photo .tag {
+  background: rgba(8,10,16,0.8); color: #E6C477; box-shadow: inset 0 0 0 1px rgba(230,196,119,0.35);
+}
+.screen.yacht .spec-panel {
+  background: linear-gradient(135deg, #3A2C12 0%, #0D111A 100%); color: #F4E8CE;
+}
+.screen.yacht .row.note {
+  background: #1B2230; border-color: #394153; color: #F4E8CE;
+}
+.screen.yacht .row.note::before { background: #E6C477; }
+.screen.yacht .row.action.has-thumb .thumb {
+  filter: brightness(0.92) saturate(0.95);
+  box-shadow: 0 0 0 1px rgba(230,196,119,0.3);
+}
+.screen.yacht .row.action.pk-focus {
+  background: linear-gradient(135deg, #D0AC56 0%, #8F6B28 100%);
+  border-color: rgba(255,235,190,0.35);
+  box-shadow: inset 0 0 0 1px rgba(255,235,190,0.28);
+}
+.screen.yacht .row.action.pk-focus .label,
+.screen.yacht .row.action.pk-focus .detail,
+.screen.yacht .row.action.pk-focus .detail.money,
+.screen.yacht .row.action.pk-focus .detail.accent,
+.screen.yacht .row.action.pk-focus .chev { color: #120D05; opacity: 1; }
+.screen.yacht .row.action.pk-focus .thumb { box-shadow: 0 0 0 1px rgba(18,13,5,0.35); }
+.screen.yacht .hint .key { background: #E6C477; color: #0C0F16; }
+.screen.yacht .hint.back .key {
+  background: rgba(230,196,119,0.16); color: #F4E8CE;
+  box-shadow: inset 0 0 0 1px rgba(230,196,119,0.45);
+}
+.screen.yacht .splash-mark { box-shadow: 0 7px 20px rgba(0,0,0,0.55); }
+.screen.yacht .splash-bar { background: #1C2230; }
+.screen.yacht .splash-bar i { background: #E6C477; }
 
 /* ---- header / status bar ------------------------------------------------------------ */
 .appheader {
@@ -54,6 +100,7 @@ html, body {
 }
 .appheader.wing { background-image: url("/leonida_registry/art/wingit-header.png"); }
 .appheader.berth { background-image: url("/leonida_registry/art/berthcontrol-header.png"); }
+.appheader.yacht { background-image: url("/leonida_registry/art/yachtsbaby-header.png"); }
 .statusbar {
   position: absolute; top: 0; left: 0; right: 0; height: 22px;
   display: flex; align-items: center; justify-content: space-between;

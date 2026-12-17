@@ -1,9 +1,11 @@
 -- Leonida Registry for GTA VI 1.0.2.1 (VISE Luau)
--- Phone-first aircraft and boat ownership: Wing It + Berth Control.
+-- Phone-first aircraft, boat and superyacht ownership: Wing It + Berth Control + Yachts Baby.
 --
--- Open the in-game phone. Two home-screen apps are added:
+-- Open the in-game phone. Three home-screen apps are added:
 --   Wing It       - aircraft registry, hangars, airport access ("Just file it and fly.")
 --   Berth Control - boat registry, marina berths ("No slip-ups.")
+--   Yachts Baby   - buy-only luxury yacht brokerage for the real driveable GTA VI yacht models
+--                   with private anchorages ("Because you're worth it.")
 --
 -- Ownership is stored inside the current story save via vise.gameui.save_get/save_set.
 -- Buying a hangar unlocks that airport as an aircraft home base and suppresses
@@ -13,11 +15,13 @@
 
 local GameUI = nil
 do
-    local ok_gui, gui = pcall(require, "game_ui")
+    local ok_gui, gui = pcall(require, "game_ui") -- vise-validate: ignore (VISE built-in library)
     if ok_gui and type(gui) == "table" then
         GameUI = gui
     end
 end
+
+local DATA = require("leonida_registry_data")
 
 local SAVE_NAME = "Leonida Registry"
 local SAVE_TAG = "LR1"
@@ -123,12 +127,15 @@ function REG.sanitize(text)
     return s
 end
 
--- Tail number for aircraft/helicopters (N472LR style), slip code for boats (SL-4821).
+-- Tail number for aircraft/helicopters (N472LR style), slip code for boats (SL-4821),
+-- hull number for yachts (YB-4821).
 function REG.code(kind, seed_text, used)
     for attempt = 0, 63 do
         local h = REG.hash(tostring(seed_text or "") .. ":" .. tostring(attempt))
         local code
-        if kind == "boat" then
+        if kind == "yacht" then
+            code = string.format("YB-%04d", h % 10000)
+        elseif kind == "boat" then
             code = string.format("SL-%04d", h % 10000)
         else
             local digits = 100 + (h % 900)
@@ -148,11 +155,16 @@ function REG.code(kind, seed_text, used)
             return code
         end
     end
+    if kind == "yacht" then
+        return "YB-0001"
+    end
     return if kind == "boat" then "SL-0001" else "N100AA"
 end
 
 function REG.label(kind)
-    if kind == "boat" then
+    if kind == "yacht" then
+        return "Hull no."
+    elseif kind == "boat" then
         return "Slip no."
     end
     return "Tail no."
@@ -183,166 +195,16 @@ end
 -- Venues (coordinates from VISE's 1.0.2.1 Leonida POI catalog)
 -- ---------------------------------------------------------------------------
 
-local AIRPORTS = {
-    {
-        id = "wild_hog",
-        name = "Wild Hog Airfield",
-        short = "Wild Hog",
-        price = 180000,
-        x = -7241.5, y = 3421.1, z = 7.5, heading = 0.0, radius = 240.0, access_radius = 700.0,
-    },
-    {
-        id = "seaplane_base",
-        name = "J. F. Seaplane Base",
-        short = "J.F. Seaplane",
-        price = 220000,
-        x = -1514.5, y = 4477.4, z = 22.0, heading = 0.0, radius = 220.0, access_radius = 600.0,
-    },
-    {
-        id = "hj_edwards",
-        name = "H J Edwards Airport",
-        short = "H J Edwards",
-        price = 300000,
-        x = -5918.5, y = -2384.3, z = 2.7, heading = 0.0, radius = 280.0, access_radius = 800.0,
-    },
-    {
-        id = "hangar_vice",
-        name = "Hangar Services Vice",
-        short = "Hangar Services",
-        price = 400000,
-        x = -1929.0, y = -348.5, z = 3.4, heading = 0.0, radius = 190.0, access_radius = 1000.0,
-    },
-    {
-        id = "vcia",
-        name = "Vice City International (VCIA)",
-        short = "VCIA",
-        price = 650000,
-        -- Owned hangar = Autograph Aviation Hangar 2, the large green-door hangar on the
-        -- west ramp (door leaves face the southwest apron; yellow helipad ring out front).
-        x = -2493.35, y = -106.85, z = 4.5, heading = 2.866, radius = 120.0, access_radius = 1800.0,
-        door_radius = 65.0,
-        -- VCIA perimeter boom gates (the 5.15 m boom-arm world-door leaves model 0x42F0ADC2C85035DA,
-        -- plus the north-hangar variant 0x3807750FB8B315AD; NOT the fence/pedestrian gates).
-        -- They auto-open when the owner approaches.
-        gates = {
-            {
-                name = "Hangar / Customs",
-                x = -2394.0, y = -125.0,
-                ids = { "0xE6E2F0A81B8EC6B7", "0x47A65C1A0FEEA420" }, -- vise-validate: ignore (world gate door ids)
-            },
-            {
-                name = "North Hangar",
-                x = -2776.0, y = -103.0,
-                ids = { "0xC8A1D5EBE4D002AA", "0x4CE563EC72C8E4A4", "0xE89FD4358035BE1B" }, -- vise-validate: ignore (world gate door ids)
-            },
-            {
-                name = "West",
-                x = -3623.0, y = -104.0,
-                ids = { "0x954CAB2CB74F5221", "0xFB08571AAB491484", "0x51B5AA7B50A1F700" }, -- vise-validate: ignore (world gate door ids)
-            },
-            {
-                name = "Southwest",
-                x = -3295.0, y = -1033.0,
-                ids = { "0x248D52BA7D426F7F", "0x4EF638854082B003", "0xB40B577CB24BFCE2" }, -- vise-validate: ignore (world gate door ids)
-            },
-            {
-                name = "South",
-                x = -2665.0, y = -1351.0,
-                ids = { "0x54616AA8337D4F33", "0x07D4540875AD1B3C", "0x0DD444811B7E7FBD" }, -- vise-validate: ignore (world gate door ids)
-            },
-            {
-                name = "East",
-                x = -1898.0, y = -1554.0,
-                ids = { "0x70A0FC1E4C9A10B0", "0x1D1AC251D89ADF59", "0x7BD67B68C5F664F9", "0x86E42540870D276A" }, -- vise-validate: ignore (world gate door ids)
-            },
-        },
-        helipad = true,
-        building_blip = true,
-        building_name = "Autograph Aviation Hangar 2",
-        -- Stable 1.0.2.1 world-door ids for Hangar 2's two leaves. Using these avoids the
-        -- expensive full door-registry walk (which stalls a frame for over a second in Luau)
-        -- every time the player is near the hangar.
-        known_doors = {
-            {
-                id = "0xF6DA479C8B82E752", -- vise-validate: ignore (world door id, not a native)
-                model = "prop_am_door_hangar_04a_l",
-                x = -2512.6,
-                y = -101.4,
-                z = 3.3,
-                locked = true,
-            },
-            {
-                id = "0x22E263DD3051D112", -- vise-validate: ignore (world door id, not a native)
-                model = "prop_am_door_hangar_04a_r",
-                x = -2474.1,
-                y = -112.3,
-                z = 3.3,
-                locked = true,
-            },
-        },
-    },
-}
+local AIRPORTS = DATA.airports
 
-local MARINAS = {
-    {
-        id = "brians",
-        name = "Brian's Marina",
-        short = "Brian's",
-        price = 120000,
-        x = -2519.2, y = -5888.1, z = 3.7, heading = 0.0, radius = 200.0,
-    },
-    {
-        id = "brooks",
-        name = "Brooks Boatworks",
-        short = "Brooks",
-        price = 180000,
-        x = -6561.4, y = 4276.1, z = 3.6, heading = 0.0, radius = 200.0,
-    },
-    {
-        id = "cpt_omalley",
-        name = "Cpt. O'Malley Marina",
-        short = "Cpt. O'Malley",
-        price = 220000,
-        x = -2390.4, y = 3957.0, z = 23.5, heading = 0.0, radius = 220.0,
-    },
-    {
-        id = "overkeel",
-        name = "Overkeel Boatyard",
-        short = "Overkeel",
-        price = 220000,
-        x = -1166.2, y = 7614.0, z = 4.0, heading = 0.0, radius = 200.0,
-    },
-    {
-        id = "royal_bay",
-        name = "Royal Bay Marina",
-        short = "Royal Bay",
-        price = 260000,
-        x = -4582.9, y = -3290.2, z = 2.7, heading = 0.0, radius = 220.0,
-    },
-    {
-        id = "marina_building",
-        name = "Marina Building",
-        short = "Marina Building",
-        price = 280000,
-        x = -4946.1, y = -3182.2, z = 3.7, heading = 0.0, radius = 220.0,
-    },
-    {
-        id = "harrison",
-        name = "Harrison Harbor",
-        short = "Harrison Harbor",
-        price = 320000,
-        x = 1322.3, y = 301.0, z = 3.9, heading = 0.0, radius = 240.0,
-    },
-    {
-        id = "vc_boat_storage",
-        name = "V. C. Boat Storage",
-        short = "V.C. Boat Storage",
-        price = 350000,
-        x = -1359.4, y = -193.9, z = 4.6, heading = 0.0, radius = 200.0,
-    },
-}
+local MARINAS = DATA.marinas
 
-local VENUES = { aero = AIRPORTS, marine = MARINAS }
+-- Yachts Baby private anchorages: free choice with every yacht (no property purchase).
+-- IDs reuse the shipped marina venue photos and calibrated deep-water slots; only the
+-- display names are upgraded to private-club addresses.
+local YACHT_ANCHORAGES = DATA.yacht_anchorages
+
+local VENUES = { aero = AIRPORTS, marine = MARINAS, yacht = YACHT_ANCHORAGES }
 
 for _, list in ipairs({ AIRPORTS, MARINAS }) do
     for _, venue in ipairs(list) do
@@ -374,13 +236,13 @@ local CATALOG = {
     { id = "airgator", label = "Airgator Airboat 09", kind = "boat", hash = "0x10880FEC5B245C35", price = 28000 }, -- vise-validate: model-hash
     { id = "dinghy", label = "Dingus Como", kind = "boat", hash = "0xCA0D7CD291657C2A", price = 32000 }, -- vise-validate: model-hash
     { id = "nepa", label = "Dingus Nepa", kind = "boat", hash = "0x32C29D59D28ACF7A", price = 38000 }, -- vise-validate: model-hash
-    { id = "shasa", label = "Calder Shasa", kind = "boat", hash = "0x59428F74A4FF74E6", price = 42000 }, -- vise-validate: model-hash
+    { id = "shasa", label = "Calder Shasa", kind = "boat", hash = "0x59428F74A4FF74E6", price = 42000, yacht_model = true }, -- vise-validate: model-hash
     { id = "skivvy", label = "Lure Predator L20S", kind = "boat", hash = "0xAF87F68524660D3C", price = 48000 }, -- vise-validate: model-hash
     { id = "rhode", label = "Rugger Rhode", kind = "boat", hash = "0x9B5FFA9D722EF2D7", price = 55000 }, -- vise-validate: model-hash
     { id = "crake", label = "Decker Crake", kind = "boat", hash = "0x785D0AEFE4DFABBB", price = 68000 }, -- vise-validate: model-hash
-    { id = "torlan", label = "Calder Torlan", kind = "boat", hash = "0x132AA45AE110FEDB", price = 75000 }, -- vise-validate: model-hash
-    { id = "calder", label = "Calder CB69", kind = "boat", hash = "0x7929BE798B1D0469", price = 85000 }, -- vise-validate: model-hash
-    { id = "dibnah", label = "Calder Dibnah", kind = "boat", hash = "0x253F459366E7DC59", price = 95000 }, -- vise-validate: model-hash
+    { id = "torlan", label = "Calder Torlan", kind = "boat", hash = "0x132AA45AE110FEDB", price = 75000, yacht_model = true }, -- vise-validate: model-hash
+    { id = "calder", label = "Calder CB69", kind = "boat", hash = "0x7929BE798B1D0469", price = 85000, yacht_model = true }, -- vise-validate: model-hash
+    { id = "dibnah", label = "Calder Dibnah", kind = "boat", hash = "0x253F459366E7DC59", price = 95000, yacht_model = true }, -- vise-validate: model-hash
     { id = "flatdeck", label = "Hulls Flatdeck", kind = "boat", hash = "0xC5BD523449A93C6F", price = 110000 }, -- vise-validate: model-hash
     { id = "fortune", label = "Rugger Fortune", kind = "boat", hash = "0x14B868D41CBF2B96", price = 125000 }, -- vise-validate: model-hash
     { id = "hemming", label = "Rugger Hemming", kind = "boat", hash = "0x743D62FABE07D567", price = 140000 }, -- vise-validate: model-hash
@@ -390,10 +252,10 @@ local CATALOG = {
     { id = "cretacean", label = "Rugger Cretacean", kind = "boat", hash = "0xEB823EA1DAEE0460", price = 220000 }, -- vise-validate: model-hash
     { id = "squalo", label = "Shitzu Squalo", kind = "boat", hash = "0x1894B0C683E7E218", price = 250000 }, -- vise-validate: model-hash
     { id = "pontoon", label = "Hulls Pontoon", kind = "boat", hash = "0x786497C08FD081F8", price = 290000 }, -- vise-validate: model-hash
-    { id = "yakuruna", label = "Calder Yakuruna", kind = "boat", hash = "0x13BE53D008CE965F", price = 340000 }, -- vise-validate: model-hash
+    { id = "yakuruna", label = "Calder Yakuruna", kind = "boat", hash = "0x13BE53D008CE965F", price = 340000, yacht_model = true }, -- vise-validate: model-hash
     { id = "bombora", label = "Bombora S23 CCS", kind = "boat", hash = "0xC82C4ABAAC7897A2", price = 390000 }, -- vise-validate: model-hash
     { id = "speeder700gt", label = "Speeder 700 GT", kind = "boat", hash = "0xEED924E131E0F119", price = 450000 }, -- vise-validate: model-hash
-    { id = "marquis", label = "Calder Marquis", kind = "boat", hash = "0xBACEFD457E065833", price = 520000 }, -- vise-validate: model-hash
+    { id = "marquis", label = "Calder Marquis", kind = "boat", hash = "0xBACEFD457E065833", price = 520000, yacht_model = true }, -- vise-validate: model-hash
     { id = "seaenchantress", label = "Sea Enchantress", kind = "boat", hash = "0x1D607A69053F1E1D", price = 650000 }, -- vise-validate: model-hash
 
     -- Helicopters (8)
@@ -420,10 +282,22 @@ local CATALOG = {
     { id = "lazer", label = "Hauners P-996 LAZER", kind = "plane", hash = "0x6C0088BE0B1440A1", price = 1800000 }, -- vise-validate: model-hash
 }
 
+-- Yachts Baby catalog: the real driveable GTA VI Yacht-class watercraft models
+-- (Calder Shasa, Torlan, CB69, Dibnah, Yakuruna and Marquis) sold buy-only at
+-- multi-millionaire prices with satirical brokerage copy. The legacy boat entries
+-- above stay decodable for old Berth Control saves but are hidden from new boat sales.
+local YACHT_CATALOG = DATA.yacht_catalog
+
+for _, entry in ipairs(YACHT_CATALOG) do
+    table.insert(CATALOG, entry)
+end
+
 local CATALOG_BY_ID = {}
 
 local function app_of_kind(kind)
-    if kind == "boat" then
+    if kind == "yacht" then
+        return "yacht"
+    elseif kind == "boat" then
         return "marine"
     end
     return "aero"
@@ -464,8 +338,12 @@ local function vehicle_photo(catalog_id, kind, thumb)
     local sub = if thumb then "thumbs/" else ""
     local file = nil
     if catalog_id ~= nil and catalog_id ~= "" then
-        file = tostring(catalog_id) .. ".jpg"
-    elseif kind == "boat" or kind == "heli" or kind == "plane" then
+        local entry = CATALOG_BY_ID[tostring(catalog_id)]
+        local photo_id = if entry ~= nil and entry.photo ~= nil then tostring(entry.photo) else tostring(catalog_id)
+        file = photo_id .. ".jpg"
+    elseif kind == "yacht" or kind == "boat" then
+        file = "generic_boat.jpg"
+    elseif kind == "heli" or kind == "plane" then
         file = "generic_" .. kind .. ".jpg"
     else
         file = "generic_plane.jpg"
@@ -478,7 +356,11 @@ local function vehicle_thumb(catalog_id, kind)
 end
 
 local function venue_photo(app, venue_id, thumb)
-    local fallback = if app == "marine" then "brians" else "vcia"
+    local fallback = if app == "marine"
+        then "brians"
+        elseif app == "yacht"
+            then "vc_boat_storage"
+            else "vcia"
     local sub = if thumb then "thumbs/" else ""
     return "leonida_registry/photos/venues/" .. sub .. tostring(venue_id or fallback) .. ".jpg"
 end
@@ -497,7 +379,9 @@ local function custom_registration_fee(kind)
 end
 
 local function kind_label(kind)
-    if kind == "boat" then
+    if kind == "yacht" then
+        return "Yacht"
+    elseif kind == "boat" then
         return "Boat"
     elseif kind == "heli" then
         return "Helicopter"
@@ -510,6 +394,8 @@ end
 local function property_noun(app)
     if app == "aero" then
         return "Hangar"
+    elseif app == "yacht" then
+        return "Anchorage"
     end
     return "Berth"
 end
@@ -517,6 +403,8 @@ end
 local function property_noun_plural(app)
     if app == "aero" then
         return "Hangars"
+    elseif app == "yacht" then
+        return "Anchorages"
     end
     return "Marina berths"
 end
@@ -524,6 +412,8 @@ end
 local function vehicle_noun(app)
     if app == "aero" then
         return "aircraft"
+    elseif app == "yacht" then
+        return "yachts"
     end
     return "boats"
 end
@@ -531,6 +421,8 @@ end
 local function register_hint(app)
     if app == "aero" then
         return "Sit in an aircraft to register."
+    elseif app == "yacht" then
+        return "Yachts are bought, never registered."
     end
     return "Sit in a boat to register."
 end
@@ -540,7 +432,7 @@ end
 -- ---------------------------------------------------------------------------
 
 local ledger = {
-    props = { aero = {}, marine = {} },
+    props = { aero = {}, marine = {}, yacht = {} },
     vehicles = {},
     price_scale = PRICE.full,
 }
@@ -586,97 +478,9 @@ local CUSTOM = {
     slot_names = {},
 }
 
-CUSTOM.slot_names = {
-    [0x2c719ad] = "Alarm",
-    [0x3bc4fb4] = "Transmission",
-    [0x1324c9da] = "Engine",
-    [0x13a1a102] = "CALIPER_REAR_ANGLE",
-    [0x15c4ca9b] = "Wing_l",
-    [0x18824e6b] = "Dirt",
-    [0x1c9dd6fe] = "Truckbed",
-    [0x216993ea] = "Interior",
-    [0x22c10b34] = "Sticker",
-    [0x278dd8a3] = "Fuel_tank",
-    [0x32418394] = "Wing_r",
-    [0x32b9a4e1] = "Doorcard",
-    [0x3a25339a] = "Brakes",
-    [0x3ba81545] = "Flag",
-    [0x3be4d2cc] = "Rental",
-    [0x3e34681f] = "Horn",
-    [0x3f7f3587] = "Badges",
-    [0x411ed897] = "Sfx",
-    [0x473253ea] = "Drive",
-    [0x473ddc0c] = "Splitter",
-    [0x4f76bd87] = "Headlights",
-    [0x5247aae2] = "TYRES_TREAD_STICKER",
-    [0x5fbd8e4d] = "Rims",
-    [0x659da09b] = "Bonnet",
-    [0x661831ad] = "Snorkel",
-    [0x6a3db192] = "Curbfeelers",
-    [0x6ddf749b] = "Kits",
-    [0x6e24e5b7] = "Radio",
-    [0x7057084c] = "Bullbars",
-    [0x731d1927] = "Skidplate",
-    [0x74d5e091] = "Steering",
-    [0x7570e9f7] = "Bodyshell",
-    [0x75939b79] = "Wear",
-    [0x80116e55] = "Exhaust",
-    [0x805d8f10] = "Livery",
-    [0x814a6407] = "BRAKEDISCS",
-    [0x85be39be] = "Tyres",
-    [0x87c4912b] = "Doors",
-    [0x8c570222] = "Tracker",
-    [0x8cb81681] = "Spoiler",
-    [0x8d48fd33] = "Bumper_r",
-    [0x8d608ff1] = "Towing",
-    [0x93f5716c] = "Towhook",
-    [0x971da1a1] = "Neons",
-    [0x975ac445] = "Wheels",
-    [0x9c0e774c] = "Weight",
-    [0xa0e3ab7f] = "Skirts",
-    [0xa49e0f7d] = "Plaques",
-    [0xb55e9119] = "Boot",
-    [0xba5dedee] = "Intakes",
-    [0xbc96a7e5] = "Roof",
-    [0xbf7dcc43] = "Windows",
-    [0xd418625e] = "Chassis",
-    [0xd9f8c9bf] = "Glass",
-    [0xda2aa669] = "Induction",
-    [0xdaf5042e] = "Utility",
-    [0xe2f7859b] = "CALIPERS",
-    [0xe646752c] = "Diffuser",
-    [0xe6de018f] = "Suspension",
-    [0xe7a4b1f5] = "Bumper_f",
-    [0xe91087d1] = "Turret1",
-    [0xec1ec086] = "CALIPER_FRONT_ANGLE",
-    [0xee6777a4] = "Aerials",
-    [0xef9f3dc2] = "Wings",
-    [0xf225a922] = "Cargo",
-    [0xf6a0ea1c] = "Aero",
-    [0xf77d2a3e] = "Turret",
-    [0xf7df3bd4] = "Grill",
-    [0xf977af0d] = "Seats",
-    [0xf9cd9857] = "Sprocket",
-    [0xfb1f80ff] = "Handling",
-}
+CUSTOM.slot_names = DATA.slot_names
 
-CUSTOM.slot_pretty = {
-    ["Wing_l"] = "Left wing",
-    ["Wing_r"] = "Right wing",
-    ["Bumper_f"] = "Front bumper",
-    ["Bumper_r"] = "Rear bumper",
-    ["CALIPER_REAR_ANGLE"] = "Rear caliper angle",
-    ["CALIPER_FRONT_ANGLE"] = "Front caliper angle",
-    ["BRAKEDISCS"] = "Brake discs",
-    ["CALIPERS"] = "Calipers",
-    ["TYRES_TREAD_STICKER"] = "Tyre tread sticker",
-    ["Curbfeelers"] = "Curb feelers",
-    ["Skidplate"] = "Skid plate",
-    ["Towhook"] = "Tow hook",
-    ["Bullbars"] = "Bull bars",
-    ["Doorcard"] = "Door card",
-    ["Grill"] = "Grille",
-}
+CUSTOM.slot_pretty = DATA.slot_pretty
 
 function CUSTOM.price(base)
     return PRICE.scale(base, 100, ledger.price_scale)
@@ -876,6 +680,7 @@ local apps = {}
 local views = {
     aero = { screen = "main", nav = nil, home_index = 1, rows = {}, dirty = false },
     marine = { screen = "main", nav = nil, home_index = 1, rows = {}, dirty = false },
+    yacht = { screen = "main", nav = nil, home_index = 1, rows = {}, dirty = false },
 }
 local rebuild_rows
 local refresh_views_after_external_load
@@ -1031,7 +836,7 @@ end
 
 local function decode_ledger(payload)
     local fresh = {
-        props = { aero = {}, marine = {} },
+        props = { aero = {}, marine = {}, yacht = {} },
         vehicles = {},
         price_scale = PRICE.full,
     }
@@ -1191,6 +996,12 @@ local function load_ledger_from_payload(payload)
         views.marine.screen = "main"
         views.marine.nav = nil
         views.marine.home_index = 1
+        if views.yacht ~= nil then
+            views.yacht.screen = "main"
+            views.yacht.nav = nil
+            views.yacht.home_index = 1
+            views.yacht.dirty = true
+        end
         views.aero.dirty = true
         views.marine.dirty = true
     end
@@ -1434,6 +1245,7 @@ local function read_current_vehicle_info()
                 app = entry.app,
                 catalog_id = entry.id,
                 fee = entry.fee,
+                yacht_model = entry.yacht_model == true,
             }
         end
     end
@@ -1567,90 +1379,7 @@ end
 -- Auto-calibrated slots for every shipped venue (generated by the probe/calibration scan:
 -- deep water berths for marinas, flat dry apron/tarmac spots for airports). Dynamic scans
 -- below stay as the fallback for custom venues or if a table entry is missing.
-local CALIBRATED_SLOTS = {
-    -- Marinas: deep-water berth slots (z = water height + 0.4), resolved automatically by the in-game scan.
-    brians = {
-        { x = -2616.2, y = -5847.9, z = 0.70 },
-        { x = -2616.2, y = -5837.9, z = 0.70 },
-        { x = -2626.2, y = -5847.9, z = 0.70 },
-        { x = -2616.2, y = -5857.9, z = 0.70 },
-    },
-    brooks = {
-        { x = -6561.4, y = 4276.1, z = 0.70 },
-        { x = -6551.4, y = 4276.1, z = 0.70 },
-        { x = -6561.4, y = 4286.1, z = 0.70 },
-        { x = -6571.4, y = 4276.1, z = 0.70 },
-    },
-    cpt_omalley = {
-        { x = -2390.4, y = 3957.0, z = 20.40 },
-        { x = -2380.4, y = 3957.0, z = 20.40 },
-        { x = -2390.4, y = 3967.0, z = 20.40 },
-        { x = -2400.4, y = 3957.0, z = 20.40 },
-    },
-    overkeel = {
-        { x = -1166.2, y = 7614.0, z = 0.70 },
-        { x = -1156.2, y = 7614.0, z = 0.70 },
-        { x = -1166.2, y = 7624.0, z = 0.70 },
-        { x = -1176.2, y = 7614.0, z = 0.70 },
-    },
-    royal_bay = {
-        { x = -4582.9, y = -3290.2, z = 0.70 },
-        { x = -4572.9, y = -3290.2, z = 0.70 },
-        { x = -4582.9, y = -3280.2, z = 0.70 },
-        { x = -4592.9, y = -3290.2, z = 0.70 },
-    },
-    marina_building = {
-        { x = -4946.1, y = -3182.2, z = 0.70 },
-        { x = -4936.1, y = -3182.2, z = 0.70 },
-        { x = -4946.1, y = -3172.2, z = 0.70 },
-        { x = -4956.1, y = -3182.2, z = 0.70 },
-    },
-    harrison = {
-        { x = 1322.3, y = 256.0, z = 0.70 },
-        { x = 1312.3, y = 256.0, z = 0.70 },
-        { x = 1322.3, y = 246.0, z = 0.70 },
-        { x = 1332.3, y = 246.0, z = 0.70 },
-    },
-    vc_boat_storage = {
-        { x = -1359.4, y = -193.9, z = 0.70 },
-        { x = -1349.4, y = -193.9, z = 0.70 },
-        { x = -1359.4, y = -183.9, z = 0.70 },
-        { x = -1369.4, y = -193.9, z = 0.70 },
-    },
-    -- Airports: flat dry apron/runway slots (z = ground height), resolved automatically by the same scan.
-    wild_hog = {
-        { x = -7175.0, y = 3448.7, z = 6.27 },
-        { x = -7150.0, y = 3448.7, z = 6.19 },
-        { x = -7175.0, y = 3473.7, z = 6.03 },
-        { x = -7200.0, y = 3448.7, z = 5.51 },
-    },
-    seaplane_base = {
-        { x = -1514.5, y = 4345.4, z = 25.81 },
-        { x = -1489.5, y = 4345.4, z = 25.97 },
-        { x = -1514.5, y = 4370.4, z = 25.13 },
-        { x = -1539.5, y = 4345.4, z = 25.23 },
-    },
-    hj_edwards = {
-        { x = -5834.5, y = -2384.3, z = 1.18 },
-        { x = -5809.5, y = -2384.3, z = 1.04 },
-        { x = -5834.5, y = -2359.3, z = 1.05 },
-        { x = -5859.5, y = -2384.3, z = 1.43 },
-    },
-    hangar_vice = {
-        { x = -1952.0, y = -403.9, z = 2.44 },
-        { x = -1927.0, y = -403.9, z = 2.44 },
-        { x = -1952.0, y = -378.9, z = 2.44 },
-        { x = -1977.0, y = -403.9, z = 2.28 },
-    },
-    -- VCIA = Autograph Aviation Hangar 2. Slot 1 is the yellow helipad ring directly
-    -- in front of the doors; the remaining slots are open apron parking for fixed-wing aircraft.
-    vcia = {
-        { x = -2501.6, y = -136.2, z = 4.5 },
-        { x = -2524.7, y = -129.7, z = 4.5 },
-        { x = -2478.5, y = -142.7, z = 4.5 },
-        { x = -2507.0, y = -155.4, z = 4.5 },
-    },
-}
+local CALIBRATED_SLOTS = DATA.calibrated_slots
 
 -- Cached water berth anchors for marinas: used by both the map blips and boat retrieval
 -- so stored boats show on water (not on the road at the POI) and spawn where the blip is.
@@ -1746,7 +1475,7 @@ end
 -- ---------------------------------------------------------------------------
 
 local active_app = nil
-local notices = { aero = "", marine = "" }
+local notices = { aero = "", marine = "", yacht = "" }
 local preview_checks = {}
 local balances = { bank = nil, wallet = nil }
 local current_info = nil
@@ -1767,6 +1496,7 @@ local pad_kind = "none"
 
 apps.aero = { visible = false, id = "wing-it" }
 apps.marine = { visible = false, id = "berth-control" }
+apps.yacht = { visible = false, id = "yachts-baby" }
 
 -- ---------------------------------------------------------------------------
 -- Map blips: owned hangars/berths and owned / spawned aircraft and boats
@@ -1789,6 +1519,7 @@ local MAP_SPRITE_DEFS = {
     plane = { image = "leonida_registry/map/plane.png", size = 0.85 },
     heli = { image = "leonida_registry/map/heli.png", size = 0.85 },
     boat = { image = "leonida_registry/map/boat.png", size = 0.85 },
+    yacht = { image = "leonida_registry/map/yacht.png", size = 0.9 },
 }
 
 -- Auto-resolved aircraft parking slots for airports: scans flat, open, dry ground around the
@@ -1985,12 +1716,14 @@ local function init_map_layer()
         map_layer.styles[key] = style
     end
     map_layer.ready = true
-    vise.log("leonida_registry: map blips ready (owned hangars/berths and aircraft/boats)")
+    vise.log("leonida_registry: map blips ready (owned hangars/berths and aircraft/boats/yachts)")
     return true
 end
 
 local function vehicle_map_style(kind)
-    if kind == "boat" then
+    if kind == "yacht" then
+        return "yacht"
+    elseif kind == "boat" then
         return "boat"
     elseif kind == "heli" then
         return "heli"
@@ -1999,7 +1732,7 @@ local function vehicle_map_style(kind)
 end
 
 local function stored_vehicle_position(venue, slot_index, kind)
-    if kind == "boat" then
+    if kind == "boat" or kind == "yacht" then
         local pos = boat_slot_position(venue, slot_index)
         if pos ~= nil then
             return pos.x, pos.y, pos.z
@@ -3063,7 +2796,7 @@ local function update_hangar_doors(dt)
 end
 
 local EXTRA = {
-    receipts = { aero = nil, marine = nil },
+    receipts = { aero = nil, marine = nil, yacht = nil },
     seq = 0,
     call = { id = nil, phase = nil, at = 0.0, until_at = 0.0 },
 }
@@ -3071,6 +2804,8 @@ local EXTRA = {
 function EXTRA.app_title(which)
     if which == "aero" then
         return "Wing It"
+    elseif which == "yacht" then
+        return "Yachts Baby!"
     end
     return "Berth Control"
 end
@@ -3229,8 +2964,15 @@ end
 
 local function owned_venues(which)
     local out = {}
-    for _, venue in ipairs(VENUES[which]) do
-        if ledger.props[which][venue.id] then
+    if which == "yacht" then
+        -- Private anchorages are included with every Yachts Baby purchase.
+        for _, venue in ipairs(YACHT_ANCHORAGES) do
+            table.insert(out, venue)
+        end
+        return out
+    end
+    for _, venue in ipairs(VENUES[which] or {}) do
+        if ledger.props[which] ~= nil and ledger.props[which][venue.id] then
             table.insert(out, venue)
         end
     end
@@ -3416,66 +3158,104 @@ rebuild_rows = function(which)
             return
         end
 
-        header("Register " .. string.upper(property_noun(which) == "Hangar" and "aircraft" or "boat"))
-        if current_info ~= nil and current_info.app == which then
-            info("Current: " .. fit(current_info.label, 26))
-            action(
-                "Register current",
-                price_short(current_info.fee),
-                function()
-                    queue(which, { op = "open_register" })
-                end,
-                vehicle_thumb(current_info.catalog_id, current_info.kind)
-            )
-        else
-            info(register_hint(which))
-        end
-
-        local records = owned_records(which)
-        header("My " .. vehicle_noun(which) .. " (" .. tostring(#records) .. ")")
-        if #records == 0 then
-            info("None registered yet.")
-        else
-            for _, rec in ipairs(records) do
-                local venue = venue_by_id(which, rec.home)
-                local venue_name = if venue ~= nil then venue.short else "Unknown"
-                local detail = if rec.destroyed then "Destroyed" else "Stored " .. venue_name
-                action(fit(rec.label, 22), detail, function()
-                    queue(which, { op = "open_vehicle", id = rec.id })
-                end, vehicle_thumb(rec.catalog_id, rec.kind))
-            end
-        end
-
-        header("Buy " .. vehicle_noun(which))
-        for _, entry in ipairs(CATALOG) do
-            if entry.app == which then
-                local owned = find_record_by_catalog(which, entry.id) ~= nil
-                action(fit(entry.label, 22), if owned then "Owned" else price_short(entry.price), function()
-                    if owned then
-                        queue(which, { op = "open_vehicle", id = entry.id })
-                    else
-                        queue(which, { op = "open_buy", id = entry.id })
-                    end
-                end, vehicle_thumb(entry.id, entry.kind))
-            end
-        end
-
-        header(property_noun_plural(which))
-        if which == "aero" then
-            info("Owned hangars grant airport access.")
-        else
-            info("Owned berths store and retrieve boats.")
-        end
-        for _, venue in ipairs(VENUES[which]) do
-            if ledger.props[which][venue.id] then
-                local used = venue_usage(which, venue.id)
-                action(fit(venue.short, 18), "Owned " .. tostring(used) .. "/" .. tostring(SLOTS_PER_PROPERTY), function()
-                    queue(which, { op = "open_property", id = venue.id })
-                end, venue_thumb(which, venue.id))
+        if which == "yacht" then
+            local records = owned_records(which)
+            header("My yachts (" .. tostring(#records) .. ")")
+            if #records == 0 then
+                info("None yet. Tragically empty.")
             else
-                action("Buy " .. fit(venue.short, 18), price_short(venue.price), function()
-                    queue(which, { op = "open_buy_property", id = venue.id })
-                end, venue_thumb(which, venue.id))
+                for _, rec in ipairs(records) do
+                    local venue = venue_by_id(which, rec.home)
+                    local venue_name = if venue ~= nil then venue.short else "Unknown"
+                    local detail = if rec.destroyed then "Destroyed" else "Anchored " .. venue_name
+                    action(fit(rec.label, 22), detail, function()
+                        queue(which, { op = "open_vehicle", id = rec.id })
+                    end, vehicle_thumb(rec.catalog_id, rec.kind))
+                end
+            end
+
+            header("Yachts for sale")
+            info("Buy-only. No registration. No haggling.")
+            for _, entry in ipairs(CATALOG) do
+                if entry.app == "yacht" then
+                    local owned = find_record_by_catalog(which, entry.id) ~= nil
+                    action(fit(entry.label, 22), if owned then "Owned" else price_short(entry.price), function()
+                        if owned then
+                            queue(which, { op = "open_vehicle", id = entry.id })
+                        else
+                            queue(which, { op = "open_buy", id = entry.id })
+                        end
+                    end, vehicle_thumb(entry.id, entry.kind))
+                end
+            end
+
+            header("The lifestyle")
+            info("Crew, champagne and an NDA included.")
+            info("Unlimited bragging rights. Limited moorings.")
+        else
+            header("Register " .. string.upper(property_noun(which) == "Hangar" and "aircraft" or "boat"))
+            if current_info ~= nil and current_info.app == which and not current_info.yacht_model then
+                info("Current: " .. fit(current_info.label, 26))
+                action(
+                    "Register current",
+                    price_short(current_info.fee),
+                    function()
+                        queue(which, { op = "open_register" })
+                    end,
+                    vehicle_thumb(current_info.catalog_id, current_info.kind)
+                )
+            elseif which == "marine" and current_info ~= nil and current_info.yacht_model then
+                info("Yachts are bought in Yachts Baby!.")
+            else
+                info(register_hint(which))
+            end
+
+            local records = owned_records(which)
+            header("My " .. vehicle_noun(which) .. " (" .. tostring(#records) .. ")")
+            if #records == 0 then
+                info("None registered yet.")
+            else
+                for _, rec in ipairs(records) do
+                    local venue = venue_by_id(which, rec.home)
+                    local venue_name = if venue ~= nil then venue.short else "Unknown"
+                    local detail = if rec.destroyed then "Destroyed" else "Stored " .. venue_name
+                    action(fit(rec.label, 22), detail, function()
+                        queue(which, { op = "open_vehicle", id = rec.id })
+                    end, vehicle_thumb(rec.catalog_id, rec.kind))
+                end
+            end
+
+            header("Buy " .. vehicle_noun(which))
+            for _, entry in ipairs(CATALOG) do
+                if entry.app == which and not entry.yacht_model then
+                    local owned = find_record_by_catalog(which, entry.id) ~= nil
+                    action(fit(entry.label, 22), if owned then "Owned" else price_short(entry.price), function()
+                        if owned then
+                            queue(which, { op = "open_vehicle", id = entry.id })
+                        else
+                            queue(which, { op = "open_buy", id = entry.id })
+                        end
+                    end, vehicle_thumb(entry.id, entry.kind))
+                end
+            end
+
+            header(property_noun_plural(which))
+            if which == "aero" then
+                info("Owned hangars grant airport access.")
+            else
+                info("Owned berths store and retrieve boats.")
+            end
+            for _, venue in ipairs(VENUES[which]) do
+                if ledger.props[which][venue.id] then
+                    local used = venue_usage(which, venue.id)
+                    action(fit(venue.short, 18), "Owned " .. tostring(used) .. "/" .. tostring(SLOTS_PER_PROPERTY), function()
+                        queue(which, { op = "open_property", id = venue.id })
+                    end, venue_thumb(which, venue.id))
+                else
+                    action("Buy " .. fit(venue.short, 18), price_short(venue.price), function()
+                        queue(which, { op = "open_buy_property", id = venue.id })
+                    end, venue_thumb(which, venue.id))
+                end
             end
         end
     elseif v.screen == "buy" then
@@ -3484,39 +3264,82 @@ rebuild_rows = function(which)
             go_screen(which, "main")
             return
         end
-        photo(vehicle_photo(entry.id, entry.kind), string.upper(kind_label(entry.kind)), {
-            entry.label,
-            kind_label(entry.kind),
-            "Price " .. format_money(entry.price),
-            "Registration " .. format_money(entry.fee),
-        }, entry.label)
-        if notices[which] ~= "" then
-            note(fit(notices[which], 40))
-        end
-        header("Order " .. kind_label(entry.kind))
-        info(fit(entry.label, 32))
-        info("Price " .. format_money(entry.price))
-        local venues = owned_venues(which)
-        if #venues == 0 then
-            info("Buy a " .. string.lower(property_noun(which)) .. " first.")
-        else
+        if which == "yacht" then
+            local venues = owned_venues(which)
+            local idx = math.clamp(tonumber(v.home_index) or 1, 1, math.max(1, #venues))
+            v.home_index = idx
+            local anch = venues[idx]
+            photo(vehicle_photo(entry.id, entry.kind), "YACHT", {
+                entry.label,
+                entry.yacht_class or "Yacht",
+                "Price " .. format_money(entry.price),
+                "Anchorage: " .. (if anch ~= nil then anch.short else "-"),
+            }, entry.label)
+            if notices[which] ~= "" then
+                note(fit(notices[which], 40))
+            end
+            header("Acquire a yacht")
+            info(fit(entry.label, 32))
+            info("Price " .. format_money(entry.price))
+            info(fit(entry.tagline or "For the discerning billionaire.", 40))
+            info(fit(entry.blurb or "", 40))
+            if entry.amenity ~= nil then
+                info(fit(entry.amenity, 40))
+            end
             local names = {}
             for _, venue in ipairs(venues) do
                 table.insert(names, venue.short)
             end
-            local idx = math.clamp(tonumber(v.home_index) or 1, 1, #venues)
-            v.home_index = idx
-            choice(property_noun(which), names, idx, function(next_idx)
+            choice("Anchorage", names, idx, function(next_idx)
                 v.home_index = next_idx
             end)
-            info("Stored at " .. venues[idx].short)
-            action("Confirm purchase", price_short(entry.price), function()
+            if anch ~= nil then
+                info("Anchored at " .. fit(anch.short, 28))
+                if anch.blurb ~= nil then
+                    info(fit(anch.blurb, 40))
+                end
+            end
+            action("Wire the money", price_short(entry.price), function()
                 queue(which, { op = "buy_vehicle", id = entry.id, home_index = v.home_index })
             end)
+            action("Cancel", "", function()
+                queue(which, { op = "go_main" })
+            end)
+        else
+            photo(vehicle_photo(entry.id, entry.kind), string.upper(kind_label(entry.kind)), {
+                entry.label,
+                kind_label(entry.kind),
+                "Price " .. format_money(entry.price),
+                "Registration " .. format_money(entry.fee),
+            }, entry.label)
+            if notices[which] ~= "" then
+                note(fit(notices[which], 40))
+            end
+            header("Order " .. kind_label(entry.kind))
+            info(fit(entry.label, 32))
+            info("Price " .. format_money(entry.price))
+            local venues = owned_venues(which)
+            if #venues == 0 then
+                info("Buy a " .. string.lower(property_noun(which)) .. " first.")
+            else
+                local names = {}
+                for _, venue in ipairs(venues) do
+                    table.insert(names, venue.short)
+                end
+                local idx = math.clamp(tonumber(v.home_index) or 1, 1, #venues)
+                v.home_index = idx
+                choice(property_noun(which), names, idx, function(next_idx)
+                    v.home_index = next_idx
+                end)
+                info("Stored at " .. venues[idx].short)
+                action("Confirm purchase", price_short(entry.price), function()
+                    queue(which, { op = "buy_vehicle", id = entry.id, home_index = v.home_index })
+                end)
+            end
+            action("Cancel", "", function()
+                queue(which, { op = "go_main" })
+            end)
         end
-        action("Cancel", "", function()
-            queue(which, { op = "go_main" })
-        end)
     elseif v.screen == "buy_property" then
         local venue = if v.nav ~= nil and v.nav.id ~= nil then venue_by_id(which, v.nav.id) else nil
         if venue == nil then
@@ -3603,12 +3426,16 @@ rebuild_rows = function(which)
         local venue = venue_by_id(which, rec.home)
         local venue_name = if venue ~= nil then venue.short else "Unknown"
         local reg = tostring(rec.reg or "-")
+        local cat_entry = if rec.catalog_id ~= nil then find_catalog_entry(rec.catalog_id) else nil
         local specs = {
             rec.label,
             kind_label(rec.kind),
             REG.label(rec.kind) .. " " .. reg,
-            "Home: " .. venue_name,
+            (if which == "yacht" then "Anchorage: " else "Home: ") .. venue_name,
         }
+        if which == "yacht" and cat_entry ~= nil then
+            table.insert(specs, cat_entry.yacht_class or "Yacht")
+        end
         if rec.destroyed then
             table.insert(specs, "Status: destroyed")
         end
@@ -3628,7 +3455,19 @@ rebuild_rows = function(which)
                 queue(which, { op = "recover_vehicle", id = rec.id })
             end)
         else
-            info("Stored: " .. venue_name)
+            if which == "yacht" then
+                info("Anchored: " .. venue_name)
+                if cat_entry ~= nil then
+                    if cat_entry.tagline ~= nil then
+                        info(fit(cat_entry.tagline, 36))
+                    end
+                    if cat_entry.blurb ~= nil then
+                        info(fit(cat_entry.blurb, 40))
+                    end
+                end
+            else
+                info("Stored: " .. venue_name)
+            end
             info("Finish: " .. fit(CUSTOM.paint_text(rec), 30))
             info("Livery: " .. (if rec.livery_hash ~= 0 then "Custom" else "Factory"))
             info("Body parts: " .. (if CUSTOM.parts_count(rec) > 0 then tostring(CUSTOM.parts_count(rec)) .. " fitted" else "Factory"))
@@ -3643,19 +3482,19 @@ rebuild_rows = function(which)
                         current_idx = i
                     end
                 end
-                choice("Home " .. string.lower(property_noun(which)), names, current_idx, function(next_idx)
+                choice((if which == "yacht" then "Anchorage" else "Home " .. string.lower(property_noun(which))), names, current_idx, function(next_idx)
                     queue(which, { op = "move_home", id = rec.id, home_index = next_idx })
                 end)
             end
-            action("Retrieve", venue_name, function()
+            action(if which == "yacht" then "Call the captain" else "Retrieve", venue_name, function()
                 queue(which, { op = "retrieve", id = rec.id })
             end)
-            action("Customize", "Workshop", function()
+            action(if which == "yacht" then "Shipyard refit" else "Customize", if which == "yacht" then "Customs" else "Workshop", function()
                 queue(which, { op = "open_customize", id = rec.id })
             end)
             local refund = math.floor((rec.price or 0) * 0.5)
             if refund > 0 then
-                action("Sell (50%)", price_short(refund), function()
+                action(if which == "yacht" then "Broker buyback" else "Sell (50%)", price_short(refund), function()
                     queue(which, { op = "open_sell", id = rec.id })
                 end)
             end
@@ -3697,9 +3536,11 @@ rebuild_rows = function(which)
         if notices[which] ~= "" then
             note(fit(notices[which], 40))
         end
-        header("Customs - " .. fit(rec.label, 20))
+        header((if which == "yacht" then "Shipyard - " else "Customs - ") .. fit(rec.label, if which == "yacht" then 18 else 20))
         balance()
-        info("Respray, factory body & livery kits and performance tuning.")
+        info(if which == "yacht"
+            then "Refit colours, shipyard body & livery kits and tuning."
+            else "Respray, factory body & livery kits and performance tuning.")
         header("Respray")
         local palette_names = {}
         for i, p in ipairs(CUSTOM.palette) do
@@ -3968,22 +3809,22 @@ rebuild_rows = function(which)
         photo(vehicle_photo(rec.catalog_id, rec.kind), string.upper(kind_label(rec.kind)), {
             rec.label,
             REG.label(rec.kind) .. " " .. tostring(rec.reg or "-"),
-            "Refund " .. format_money(refund),
-            "Removed from registry",
+            (if which == "yacht" then "Buyback " else "Refund ") .. format_money(refund),
+            if which == "yacht" then "Leaves your fleet" else "Removed from registry",
         }, rec.label)
         if notices[which] ~= "" then
             note(fit(notices[which], 40))
         end
-        header("Sell " .. fit(rec.label, 26))
+        header((if which == "yacht" then "Broker buyback - " else "Sell ") .. fit(rec.label, if which == "yacht" then 12 else 26))
         if rec.destroyed then
             info("Recover it before selling.")
             action("Back", "", function()
                 queue(which, { op = "open_vehicle", id = rec.id })
             end)
         else
-            info("Refund " .. format_money(refund))
-            info("Removed from your registry.")
-            action("Confirm sale", price_short(refund), function()
+            info((if which == "yacht" then "Buyback " else "Refund ") .. format_money(refund))
+            info(if which == "yacht" then "The broker takes 50%. Naturally." else "Removed from your registry.")
+            action(if which == "yacht" then "Accept buyback" else "Confirm sale", price_short(refund), function()
                 queue(which, { op = "sell_vehicle", id = rec.id })
             end)
             action("Cancel", "", function()
@@ -4068,7 +3909,7 @@ refresh_views_after_external_load = function()
     if views == nil then
         return
     end
-    for _, which in ipairs({ "aero", "marine" }) do
+    for _, which in ipairs({ "aero", "marine", "yacht" }) do
         if views[which] ~= nil then
             views[which].screen = "main"
             views[which].nav = nil
@@ -4088,7 +3929,7 @@ local function spawn_target_for(which, rec, venue)
     -- One active vehicle per venue: use the venue's primary slot for the active spawn;
     -- stored blips for the other owned records keep their spaced storage slots.
     local slot = 0
-    if rec.kind == "boat" then
+    if rec.kind == "boat" or rec.kind == "yacht" then
         local pos = boat_slot_position(venue, slot)
         if pos ~= nil then
             return pos.x, pos.y, pos.z, venue.heading or 0.0
@@ -4117,8 +3958,13 @@ local function finish_spawn_job(ok, message)
         local where = if venue ~= nil then venue.short else "your " .. string.lower(property_noun(which))
         local code = tostring(rec.reg or "")
         local extra = if code ~= "" then " (" .. code .. ")" else ""
-        EXTRA.notify(EXTRA.app_title(which), rec.label .. " ready at " .. where .. extra .. ".")
-        EXTRA.try_phone_call(EXTRA.app_title(which), "Ready for pickup", 5)
+        if which == "yacht" then
+            EXTRA.notify(EXTRA.app_title(which), "Captain: " .. rec.label .. " is anchored at " .. where .. extra .. ".")
+            EXTRA.try_phone_call(EXTRA.app_title(which), "Ready for boarding", 5)
+        else
+            EXTRA.notify(EXTRA.app_title(which), rec.label .. " ready at " .. where .. extra .. ".")
+            EXTRA.try_phone_call(EXTRA.app_title(which), "Ready for pickup", 5)
+        end
     end
     if apps[which] ~= nil and apps[which].visible then
         rebuild_rows(which)
@@ -4178,8 +4024,16 @@ local function retire_active_entry(entry, which, why)
     return true
 end
 
+local function max_active_for(which)
+    -- One flagship yacht at sea at a time; aircraft/boats keep their two-active cap.
+    if which == "yacht" then
+        return 1
+    end
+    return MAX_ACTIVE_PER_APP
+end
+
 local function prepare_active_slot(which, rec, venue)
-    -- At most one active aircraft/boat per venue: retire the previous one so they never pile up.
+    -- At most one active aircraft/boat/yacht per venue: retire the previous one so they never pile up.
     for _, entry in ipairs(active_entries(which)) do
         if entry.rec.id ~= rec.id and entry.rec.home == venue.id then
             if not retire_active_entry(entry, which, "one active per venue") then
@@ -4187,24 +4041,28 @@ local function prepare_active_slot(which, rec, venue)
             end
         end
     end
-    -- Overall cap per app (default 2, like the two personal cars); retire the oldest non-occupied one.
+    -- Overall cap per app (2 for aircraft/boats, 1 flagship yacht); retire the oldest non-occupied one.
+    local limit = max_active_for(which)
     local active = {}
     for _, entry in ipairs(active_entries(which)) do
         if entry.rec.id ~= rec.id then
             table.insert(active, entry)
         end
     end
-    while #active >= MAX_ACTIVE_PER_APP do
+    while #active >= limit do
         local retired = false
         for idx = 1, #active do
-            if retire_active_entry(active[idx], which, "active limit " .. tostring(MAX_ACTIVE_PER_APP)) then
+            if retire_active_entry(active[idx], which, "active limit " .. tostring(limit)) then
                 table.remove(active, idx)
                 retired = true
                 break
             end
         end
         if not retired then
-            return false, "Active limit is " .. tostring(MAX_ACTIVE_PER_APP) .. " " .. vehicle_noun(which) .. ". You're in the others."
+            if limit == 1 then
+                return false, "Only one yacht can be at sea at a time. You're aboard another."
+            end
+            return false, "Active limit is " .. tostring(limit) .. " " .. vehicle_noun(which) .. ". You're in the others."
         end
     end
     return true
@@ -4242,6 +4100,16 @@ local function start_retrieve(which, id)
             rebuild_rows(which)
             return
         end
+        local meta = live_meta[rec.id]
+        if which == "yacht" and meta ~= nil and meta.venue ~= venue.id then
+            -- Far-away SET_ENTITY_COORDS can be dropped by streaming; relocate a yacht cleanly.
+            delete_entity_handle(existing)
+            live_vehicles[rec.id] = nil
+            live_meta[rec.id] = nil
+            existing = nil
+        end
+    end
+    if existing ~= nil and entity_exists(existing) then
         pcall(
             vise.native.call,
             "ENTITY::SET_ENTITY_COORDS_NO_OFFSET",
@@ -4256,7 +4124,7 @@ local function start_retrieve(which, id)
             0.0
         )
         pcall(vise.native.call, "ENTITY::SET_ENTITY_HEADING", "h,f32->", existing, heading)
-        if rec.kind == "boat" then
+        if rec.kind == "boat" or rec.kind == "yacht" then
             pcall(vise.native.call, "VEHICLE::SET_VEHICLE_FIXED", "h->", existing)
             pcall(vise.native.call, "VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", existing, true, true, false)
         else
@@ -4273,9 +4141,15 @@ local function start_retrieve(which, id)
         }
         CUSTOM.apply_live_paint_tuning(rec.id, existing, rec)
         set_waypoint(x, y, z)
-        set_notice(which, "Moved " .. fit(rec.label, 18) .. " to " .. venue.short .. ".")
-        EXTRA.notify(EXTRA.app_title(which), rec.label .. " ready at " .. venue.short .. " (" .. tostring(rec.reg or "") .. ").")
-        EXTRA.try_phone_call(EXTRA.app_title(which), "Ready for pickup", 5)
+        if which == "yacht" then
+            set_notice(which, "Captain moved " .. fit(rec.label, 16) .. " to " .. venue.short .. ".")
+            EXTRA.notify(EXTRA.app_title(which), rec.label .. " anchored at " .. venue.short .. " (" .. tostring(rec.reg or "") .. ").")
+            EXTRA.try_phone_call(EXTRA.app_title(which), "Ready for boarding", 5)
+        else
+            set_notice(which, "Moved " .. fit(rec.label, 18) .. " to " .. venue.short .. ".")
+            EXTRA.notify(EXTRA.app_title(which), rec.label .. " ready at " .. venue.short .. " (" .. tostring(rec.reg or "") .. ").")
+            EXTRA.try_phone_call(EXTRA.app_title(which), "Ready for pickup", 5)
+        end
         rebuild_rows(which)
         return
     end
@@ -4299,7 +4173,7 @@ local function start_retrieve(which, id)
         phase = "load",
         waited = 0.0,
     }
-    set_notice(which, "Calling in " .. fit(rec.label, 18) .. "...")
+    set_notice(which, if which == "yacht" then "Calling the captain..." else "Calling in " .. fit(rec.label, 18) .. "...")
     rebuild_rows(which)
 end
 
@@ -4729,45 +4603,8 @@ function CUSTOM.update_pending(dt)
     end
 end
 
-CUSTOM.EXCLUDED_PART_SLOTS = {
-    [0xFDB508CB] = true, -- PAINT1_COLOUR
-    [0x96853611] = true, -- PAINT2_COLOUR
-    [0x5A3D8325] = true, -- PAINT3_COLOUR
-    [0x32A87BF6] = true, -- secondary/accent paint
-    [0x805D8F10] = true, -- LIVERY (has its own browser)
-    [0x8C570222] = true, -- TRACKER
-}
-CUSTOM.EXCLUDED_PART_NAMES = {
-    ["Alarm"] = true,
-    ["Aero"] = true,
-    ["Bodyshell"] = true,
-    ["Brakes"] = true,
-    ["Cargo"] = true,
-    ["Chassis"] = true,
-    ["Dirt"] = true,
-    ["Drive"] = true,
-    ["Engine"] = true,
-    ["Flag"] = true,
-    ["Fuel_tank"] = true,
-    ["Glass"] = true,
-    ["Handling"] = true,
-    ["Induction"] = true,
-    ["Livery"] = true,
-    ["Radio"] = true,
-    ["Rental"] = true,
-    ["Sfx"] = true,
-    ["Sprocket"] = true,
-    ["Suspension"] = true,
-    ["Towing"] = true,
-    ["Tracker"] = true,
-    ["Transmission"] = true,
-    ["Truckbed"] = true,
-    ["Turret"] = true,
-    ["Turret1"] = true,
-    ["Utility"] = true,
-    ["Wear"] = true,
-    ["Weight"] = true,
-}
+CUSTOM.EXCLUDED_PART_SLOTS = DATA.excluded_part_slots
+CUSTOM.EXCLUDED_PART_NAMES = DATA.excluded_part_names
 
 function CUSTOM.cur_slot(veh, slot)
     if not entity_exists(veh) then
@@ -4981,7 +4818,7 @@ local function advance_spawn_job(dt)
         end
         if veh ~= nil and entity_exists(veh) then
             pcall(vise.native.call, "ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", veh, true, true)
-            if spawn_job.rec.kind == "boat" then
+            if spawn_job.rec.kind == "boat" or spawn_job.rec.kind == "yacht" then
                 pcall(vise.native.call, "VEHICLE::SET_VEHICLE_FIXED", "h->", veh)
                 pcall(vise.native.call, "VEHICLE::SET_VEHICLE_ENGINE_ON", "h,b,b,b->", veh, true, true, false)
             else
@@ -5001,7 +4838,10 @@ local function advance_spawn_job(dt)
             strip_vehicle_tracker(veh, rec.id)
             CUSTOM.apply_on_spawn(rec.id, veh, rec)
             set_waypoint(spawn_job.x, spawn_job.y, spawn_job.z)
-            finish_spawn_job(true, "Retrieved " .. fit(rec.label, 18) .. " at " .. spawn_job.venue.short .. ".")
+            local ok_msg = if spawn_job.which == "yacht"
+                then "Yacht anchored at " .. spawn_job.venue.short .. "."
+                else "Retrieved " .. fit(rec.label, 18) .. " at " .. spawn_job.venue.short .. "."
+            finish_spawn_job(true, ok_msg)
         elseif spawn_job.waited > 8.0 then
             finish_spawn_job(false, "Vehicle did not appear at the venue.")
         end
@@ -5068,8 +4908,13 @@ function VEHICLE_GUARD.store(rec_id)
     delete_entity_handle(handle)
     live_vehicles[rec_id] = nil
     live_meta[rec_id] = nil
-    notices[which] = "Stored " .. fit(rec.label, 18) .. " at " .. where .. "."
-    EXTRA.notify(EXTRA.app_title(which), rec.label .. " stored at " .. where .. ".")
+    if which == "yacht" then
+        notices[which] = "Yacht returned to " .. where .. "."
+        EXTRA.notify(EXTRA.app_title(which), "Captain returned " .. rec.label .. " to " .. where .. ".")
+    else
+        notices[which] = "Stored " .. fit(rec.label, 18) .. " at " .. where .. "."
+        EXTRA.notify(EXTRA.app_title(which), rec.label .. " stored at " .. where .. ".")
+    end
     if apps[which] ~= nil and apps[which].visible then
         rebuild_rows(which)
     end
@@ -5755,7 +5600,7 @@ local function process_pending_action()
             lines = {
                 "Item: " .. rec.label,
                 "Type: " .. kind_label(rec.kind),
-                (if rec.kind == "boat" then "Slip no.: " else "Tail no.: ") .. tostring(rec.reg or "-"),
+                REG.label(rec.kind) .. ": " .. tostring(rec.reg or "-"),
                 ("Livery: #%d of %d"):format(idx, #nav.items),
                 "Paid: " .. format_money(price),
             },
@@ -5963,7 +5808,7 @@ local function process_pending_action()
             lines = {
                 "Item: " .. rec.label,
                 "Type: " .. kind_label(rec.kind),
-                (if rec.kind == "boat" then "Slip no.: " else "Tail no.: ") .. tostring(rec.reg or "-"),
+                REG.label(rec.kind) .. ": " .. tostring(rec.reg or "-"),
                 "Body parts fitted: " .. tostring(changed_count),
                 "Paid: " .. format_money(total),
             },
@@ -6018,7 +5863,7 @@ local function process_pending_action()
             return
         end
         if find_record_by_catalog(which, entry.id) ~= nil then
-            notices[which] = "Already registered."
+            notices[which] = if which == "yacht" then "Already in your fleet." else "Already registered."
             go_screen(which, "main")
             return
         end
@@ -6026,11 +5871,13 @@ local function process_pending_action()
         local idx = math.clamp(math.floor(tonumber(action.home_index) or 1), 1, math.max(1, #venues))
         local venue = venues[idx]
         if venue == nil then
-            notices[which] = "Buy a " .. string.lower(property_noun(which)) .. " first."
+            notices[which] = if which == "yacht"
+                then "Pick an anchorage."
+                else "Buy a " .. string.lower(property_noun(which)) .. " first."
             rebuild_rows(which)
             return
         end
-        if venue_usage(which, venue.id) >= SLOTS_PER_PROPERTY then
+        if which ~= "yacht" and venue_usage(which, venue.id) >= SLOTS_PER_PROPERTY then
             notices[which] = venue.short .. " is full."
             rebuild_rows(which)
             return
@@ -6038,7 +5885,7 @@ local function process_pending_action()
         local paid, err = charge_money(entry.price)
         refresh_balances()
         if not paid then
-            notices[which] = tostring(err or "Purchase failed.")
+            notices[which] = tostring(err or (if which == "yacht" then "The wire did not clear." else "Purchase failed."))
             rebuild_rows(which)
             return
         end
@@ -6047,24 +5894,46 @@ local function process_pending_action()
         REG.assign(rec)
         mark_dirty()
         notices[which] = ""
-        EXTRA.build_receipt(which, {
-            title = "Order receipt",
-            lines = {
-                "Item: " .. entry.label,
-                "Type: " .. kind_label(entry.kind),
-                (if entry.kind == "boat" then "Slip no.: " else "Tail no.: ") .. tostring(rec.reg),
-                "Home: " .. venue.name,
-                "Paid: " .. format_money(entry.price),
-            },
-            footer = "Stored at " .. venue.short .. ". Retrieve it in the app.",
-        })
-        EXTRA.notify(EXTRA.app_title(which), "Registration approved: " .. entry.label .. " (" .. tostring(rec.reg) .. ").")
-        EXTRA.try_phone_call(EXTRA.app_title(which), "Registration approved", 6)
-        vise.log("leonida_registry: bought vehicle " .. entry.id .. " at " .. venue.id .. " reg " .. tostring(rec.reg))
+        if which == "yacht" then
+            EXTRA.build_receipt(which, {
+                title = "Yacht acquisition",
+                lines = {
+                    "Vessel: " .. entry.label,
+                    "Type: " .. (entry.yacht_class or "Yacht"),
+                    REG.label(entry.kind) .. ": " .. tostring(rec.reg),
+                    "Anchorage: " .. venue.name,
+                    "Paid: " .. format_money(entry.price),
+                },
+                footer = "Champagne chilled. NDA binding.",
+            })
+            EXTRA.notify(EXTRA.app_title(which), "Acquired " .. entry.label .. " (" .. tostring(rec.reg) .. "). Try to act normal.")
+            EXTRA.try_phone_call(EXTRA.app_title(which), "Wire received", 6)
+            vise.log("leonida_registry: bought yacht " .. entry.id .. " at " .. venue.id .. " hull " .. tostring(rec.reg))
+        else
+            EXTRA.build_receipt(which, {
+                title = "Order receipt",
+                lines = {
+                    "Item: " .. entry.label,
+                    "Type: " .. kind_label(entry.kind),
+                    REG.label(entry.kind) .. ": " .. tostring(rec.reg),
+                    "Home: " .. venue.name,
+                    "Paid: " .. format_money(entry.price),
+                },
+                footer = "Stored at " .. venue.short .. ". Retrieve it in the app.",
+            })
+            EXTRA.notify(EXTRA.app_title(which), "Registration approved: " .. entry.label .. " (" .. tostring(rec.reg) .. ").")
+            EXTRA.try_phone_call(EXTRA.app_title(which), "Registration approved", 6)
+            vise.log("leonida_registry: bought vehicle " .. entry.id .. " at " .. venue.id .. " reg " .. tostring(rec.reg))
+        end
         go_screen(which, "receipt", {})
         return
     elseif op == "register_vehicle" then
         local fresh = read_current_vehicle_info()
+        if fresh ~= nil and fresh.yacht_model then
+            notices[which] = "Buy yachts in Yachts Baby!."
+            rebuild_rows(which)
+            return
+        end
         if fresh == nil or fresh.app ~= which or current_info == nil or fresh.hash ~= current_info.hash then
             notices[which] = "Get back in that " .. string.lower(kind_label(if current_info ~= nil then current_info.kind else "plane")) .. " first."
             rebuild_rows(which)
@@ -6144,7 +6013,7 @@ local function process_pending_action()
             lines = {
                 "Item: " .. rec.label,
                 "Type: " .. kind_label(rec.kind),
-                (if rec.kind == "boat" then "Slip no.: " else "Tail no.: ") .. tostring(rec.reg),
+                REG.label(rec.kind) .. ": " .. tostring(rec.reg),
                 "Home: " .. venue.name,
                 "Fee paid: " .. format_money(fresh.fee),
             },
@@ -6205,7 +6074,7 @@ local function process_pending_action()
         local lines = {
             "Item: " .. rec.label,
             "Type: " .. kind_label(rec.kind),
-            (if rec.kind == "boat" then "Slip no.: " else "Tail no.: ") .. tostring(rec.reg or "-"),
+            REG.label(rec.kind) .. ": " .. tostring(rec.reg or "-"),
         }
         if draft.primary ~= old.primary or draft.secondary ~= old.secondary then
             table.insert(
@@ -6260,20 +6129,24 @@ local function process_pending_action()
             rebuild_rows(which)
             return
         end
-        local used = 0
-        for _, item in ipairs(ledger.vehicles) do
-            if item.id ~= rec.id and app_of_kind(item.kind) == which and item.home == venue.id then
-                used += 1
+        if which ~= "yacht" then
+            local used = 0
+            for _, item in ipairs(ledger.vehicles) do
+                if item.id ~= rec.id and app_of_kind(item.kind) == which and item.home == venue.id then
+                    used += 1
+                end
             end
-        end
-        if used >= SLOTS_PER_PROPERTY then
-            notices[which] = venue.short .. " is full."
-            rebuild_rows(which)
-            return
+            if used >= SLOTS_PER_PROPERTY then
+                notices[which] = venue.short .. " is full."
+                rebuild_rows(which)
+                return
+            end
         end
         rec.home = venue.id
         mark_dirty()
-        notices[which] = "Home base: " .. venue.short .. "."
+        notices[which] = if which == "yacht"
+            then "Anchorage: " .. venue.short .. "."
+            else "Home base: " .. venue.short .. "."
         rebuild_rows(which)
         return
     elseif op == "retrieve" then
@@ -6303,7 +6176,7 @@ local function process_pending_action()
             title = "Recovery receipt",
             lines = {
                 "Item: " .. rec.label,
-                (if rec.kind == "boat" then "Slip no.: " else "Tail no.: ") .. tostring(rec.reg),
+                REG.label(rec.kind) .. ": " .. tostring(rec.reg),
                 "Home: " .. (if venue ~= nil then venue.name else "Unknown"),
                 "Recovery fee: " .. format_money(fee),
             },
@@ -6350,19 +6223,35 @@ local function process_pending_action()
         refresh_balances()
         mark_dirty()
         notices[which] = ""
-        EXTRA.build_receipt(which, {
-            title = "Sale receipt",
-            lines = {
-                "Item: " .. label,
-                "Type: " .. kind_label(kind),
-                (if kind == "boat" then "Slip no.: " else "Tail no.: ") .. reg,
-                "Refund: " .. format_money(refund),
-                "Removed from: " .. (if home_venue ~= nil then home_venue.short else "registry"),
-            },
-            footer = "Sold for 50% of the purchase price.",
-        })
-        EXTRA.notify(EXTRA.app_title(which), "Sold " .. label .. " for " .. format_money(refund) .. ".")
-        EXTRA.try_phone_call(EXTRA.app_title(which), "Sale completed", 6)
+        if which == "yacht" then
+            EXTRA.build_receipt(which, {
+                title = "Broker buyback",
+                lines = {
+                    "Vessel: " .. label,
+                    "Type: " .. kind_label(kind),
+                    REG.label(kind) .. ": " .. reg,
+                    "Buyback: " .. format_money(refund),
+                    "Left: " .. (if home_venue ~= nil then home_venue.short else "the fleet"),
+                },
+                footer = "The broker resold it before you left.",
+            })
+            EXTRA.notify(EXTRA.app_title(which), "Broker bought back " .. label .. " for " .. format_money(refund) .. ".")
+            EXTRA.try_phone_call(EXTRA.app_title(which), "Buyback complete", 6)
+        else
+            EXTRA.build_receipt(which, {
+                title = "Sale receipt",
+                lines = {
+                    "Item: " .. label,
+                    "Type: " .. kind_label(kind),
+                    REG.label(kind) .. ": " .. reg,
+                    "Refund: " .. format_money(refund),
+                    "Removed from: " .. (if home_venue ~= nil then home_venue.short else "registry"),
+                },
+                footer = "Sold for 50% of the purchase price.",
+            })
+            EXTRA.notify(EXTRA.app_title(which), "Sold " .. label .. " for " .. format_money(refund) .. ".")
+            EXTRA.try_phone_call(EXTRA.app_title(which), "Sale completed", 6)
+        end
         vise.log("leonida_registry: sold " .. rec.id)
         go_screen(which, "receipt", {})
         return
@@ -6376,6 +6265,7 @@ end
 local APP_BY_ID = {
     ["wing-it"] = "aero",
     ["berth-control"] = "marine",
+    ["yachts-baby"] = "yacht",
 }
 
 local function detail_style(row, detail)

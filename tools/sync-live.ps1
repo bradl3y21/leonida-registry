@@ -18,8 +18,9 @@ if ($running) {
 }
 $src = Join-Path $root 'scripts'
 
-# 1. Game logic script
+# 1. Game logic script + static data module (scripts/lib)
 Copy-Item -Force (Join-Path $src 'leonida_registry.luau') (Join-Path $live 'leonida_registry.luau')
+Copy-Item -Force (Join-Path $src 'lib\leonida_registry_data.luau') (Join-Path $live 'lib\leonida_registry_data.luau')
 
 # 2. Map sprite icons (game-side picture_load assets)
 $srcMap = Join-Path $src 'leonida_registry'
