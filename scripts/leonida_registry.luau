@@ -3750,25 +3750,27 @@ rebuild_rows = function(which)
                 info("Retrieve this " .. string.lower(kind_label(rec.kind)) .. " to choose a body kit & livery style.")
             end
         end
+        local preview_detail = if live_ok then "Live vehicle" else "Retrieve first"
+        action("Browse liveries", preview_detail, function()
+            queue(which, {
+                op = "open_livery",
+                id = rec.id,
+                back_draft = CUSTOM.copy_draft(draft),
+                back_presets = presets,
+            })
+        end)
+        action("Body parts", preview_detail, function()
+            queue(which, {
+                op = "open_parts",
+                id = rec.id,
+                back_draft = CUSTOM.copy_draft(draft),
+                back_presets = presets,
+            })
+        end)
         if live_ok then
-            action("Browse liveries", "Live preview", function()
-                queue(which, {
-                    op = "open_livery",
-                    id = rec.id,
-                    back_draft = CUSTOM.copy_draft(draft),
-                    back_presets = presets,
-                })
-            end)
-            action("Body parts", "Live preview", function()
-                queue(which, {
-                    op = "open_parts",
-                    id = rec.id,
-                    back_draft = CUSTOM.copy_draft(draft),
-                    back_presets = presets,
-                })
-            end)
+            info("Live 3D preview: refits your retrieved vehicle in the world.")
         else
-            info("Retrieve it for live livery and body-part previews.")
+            info("Live 3D only: retrieve the vehicle to see refits in the world.")
         end
         header("Performance")
         local power_choices = {}
@@ -3848,7 +3850,8 @@ rebuild_rows = function(which)
             note(fit(notices[which], 40))
         end
         header("Livery - " .. fit(rec.label, 20))
-        info("Live preview: left/right refits your active vehicle instantly.")
+        info("Live 3D preview: left/right refits your real " .. string.lower(kind_label(rec.kind)) .. ".")
+        info("Look behind the phone to see it; no preview images here.")
         info(("Livery %d of %d  |  Page %d/%d"):format(idx, #items, page, pages))
         local labels = {}
         local last_i = math.min(start_i + page_size - 1, #items)
@@ -3922,7 +3925,8 @@ rebuild_rows = function(which)
             note(fit(notices[which], 40))
         end
         header("Body parts - " .. fit(rec.label, 20))
-        info("Live preview: pick a part slot, then left/right swaps the part on your vehicle.")
+        info("Live 3D preview: left/right swaps the real part on your " .. string.lower(kind_label(rec.kind)) .. ".")
+        info("Look behind the phone to see it; no preview images here.")
         local slot_names = {}
         for i, s in ipairs(slots) do
             slot_names[i] = fit(s.name, 22)

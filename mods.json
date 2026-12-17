@@ -2,7 +2,7 @@
   "schema": "vise.mod_package.v1",
   "id": "leonida-registry",
   "name": "Leonida Registry",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "author": "BOOTLEG",
   "description": "Phone-first aircraft and boat ownership for GTA VI 1.0.2.1: Wing It (aircraft, hangars, airport access, customs workshop with live livery and body-part browsers) and Berth Control (boats, marina berths, customs workshop) phone apps drawn on the real iFruit handset with phone-kit.",
   "type": "luau",

@@ -11,6 +11,15 @@ Installed for live testing in the isolated **BOOTLEG** install:
   - `%LOCALAPPDATA%\Project-Kovak-save-backups\20261216-075003-before-testing\saves` — clean progress snapshot before price lowering / further testing (14 files, SHA-256 manifest). Restore helper (game closed): `...\Project-Kovak-save-backups\restore-saves.ps1`
   - `%LOCALAPPDATA%\Project-Kovak-backup-pre-vise-leonida-202612160705\` — pre-VISE-install backup
 
+## v0.2.2 live-3D preview UX clarity (2026-12-17 ~02:00 UTC, probe 134)
+
+- **Preview wording made explicit:** the livery and body-part browsers are live 3D previews that refit the retrieved vehicle in the world behind the phone; there are no thumbnail images in the phone UI. Probe134 via phone bridge on the owned LAZER confirmed the rendered rows:
+  - Stored **Customize** now always shows `Browse liveries | Retrieve first` and `Body parts | Retrieve first`, plus `Live 3D only: retrieve the vehicle to see refits in the world.`; activating Browse while stored shows the note `Retrieve it first to preview liveries.` (and Body parts mirrors the existing 39-char note).
+  - Live **Customize** shows `Browse liveries | Live vehicle`, `Body parts | Live vehicle` and `Live 3D preview: refits your retrieved vehicle in the world.`
+  - Live **Livery** screen shows `Live 3D preview: left/right refits your real aircraft.` and `Look behind the phone to see it; no preview images here.`
+  - Live **Body parts** screen shows `Live 3D preview: left/right swaps the real part on your aircraft.` and the same no-preview-images line.
+  - Back from livery and parts returned to the Customize screen cleanly (cancel paths). No ledger or native slot mutations were performed; no save changes. Temp `zz_lr_probe.luau` removed, game/phone-kit closed, story save `SARC0015` and Player profile restored (15/15 files, 0 SHA-256 differences vs backup).
+
 ## v0.2.1 direct liveries & body-part browsers (2026-12-17 ~01:30 UTC, probes 130-133)
 
 - **Livery/slot metadata research (offline + live probes 130-131).** `vicerpf` extracted `common.rpf` and `data.rpf`; a joaat scan of all 5,321 nested `data.rpf` zmt metadata files and 14,482 `zldbmt` files cracked **71 slot names** from tokens (`Livery 0x805D8F10`, `Badges 0x3F7F3587`, `Rims 0x5FBD8E4D`, `Tyres 0x85BE39BE`, `Spoiler 0x8CB81681`, `Roof 0xBC96A7E5`, `Bonnet 0x659DA09F`, `Bumper_f`/`bumper_r`, `Exhaust`, `Splitter`, `Skirts`, `Aerials`, `Seats`, `Grille`, `Windows`, `Wheels`, `Headlights`, `Neons`, `Intakes`, `Diffuser`, `Towhook`, `Bullbars`, `Snorkel`, `Skidplate`, `Plaques`, `Sticker`, `Horn`, `Tracker`, `Engine`, `Handling`, `Brakes`, `Suspension`, `Weight`, etc.). No livery item/category label hashes resolve via `VISE::_GET_TEXT_LABEL` or any scanned archive token; livery items are joaat snake_case names (tracker proof: `0x3A402C7E = joaat("integrated_tracker")`, `0xBCD8A25F = joaat("advanced_tracker")`, `0x6CFDDD3E = joaat("military_tracker")`), and the live catalog dump has 52,783 items / 871 slots with 4,168 global livery items in 11 categories and 1,702 items returned for the LAZER. Liveries are therefore presented as numbered items (`Livery #N`).
